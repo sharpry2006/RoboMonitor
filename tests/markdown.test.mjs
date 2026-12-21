@@ -126,3 +126,18 @@ test('空输入与只有 frontmatter 不抛错', () => {
   assert.equal(renderMarkdown('---\ntitle: x\n---'), '');
   assert.deepEqual(parseFrontmatter(null), { data: {}, body: '' });
 });
+
+test('彩色文字 span、附件图片与链接渲染（样式白名单）', () => {
+  const html = renderMarkdown('前<span style="color:#f54a45;background-color:rgba(255,214,10,0.28)">**重点**</span>后\n\n![示意图](attachments/att-1-图.png)\n\n[说明.txt](attachments/att-2-说明.txt)');
+  assert.ok(html.includes('<span style="color:#f54a45;background-color:rgba(255,214,10,0.28)"><strong>重点</strong></span>'));
+  assert.ok(html.includes('<img src="attachments/att-1-图.png" alt="示意图"'));
+  assert.ok(html.includes('<a href="attachments/att-2-说明.txt">说明.txt</a>'));
+  const bad = renderMarkdown('<span style="color:expression(alert(1))" onclick="x()">x</span>');
+  assert.ok(!bad.includes('expression'));
+  assert.ok(!bad.includes('onclick'));
+  assert.ok(!bad.includes('<span style='));
+  assert.ok(bad.includes('<span>x</span>'));
+  const partial = renderMarkdown('<span style="color:url(javascript:alert(1));background-color:#ff0">安全</span>');
+  assert.ok(!partial.includes('javascript'));
+  assert.ok(partial.includes('<span style="background-color:#ff0">安全</span>'));
+});

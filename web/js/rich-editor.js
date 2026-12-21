@@ -133,6 +133,72 @@ function sanitizeUrl(raw) {
   return url;
 }
 
+export const TEXT_COLOR_PALETTE = [
+  { value: '', label: '自动' },
+  { value: '#8f959e', label: '灰色' },
+  { value: '#f54a45', label: '红色' },
+  { value: '#ff8800', label: '橙色' },
+  { value: '#e6a700', label: '黄色' },
+  { value: '#2ea121', label: '绿色' },
+  { value: '#3370ff', label: '蓝色' },
+  { value: '#7f3bf5', label: '紫色' },
+  { value: '#e0249a', label: '粉色' },
+  { value: '#0aa5b8', label: '青色' },
+];
+
+export const HIGHLIGHT_COLOR_PALETTE = [
+  { value: '', label: '无' },
+  { value: 'rgba(245,74,69,0.22)', label: '红色' },
+  { value: 'rgba(255,136,0,0.22)', label: '橙色' },
+  { value: 'rgba(255,214,10,0.28)', label: '黄色' },
+  { value: 'rgba(52,199,36,0.24)', label: '绿色' },
+  { value: 'rgba(51,112,255,0.22)', label: '蓝色' },
+  { value: 'rgba(127,59,245,0.22)', label: '紫色' },
+  { value: 'rgba(224,36,154,0.20)', label: '粉色' },
+  { value: 'rgba(143,149,158,0.24)', label: '灰色' },
+];
+
+function sanitizeCssColor(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  if (/^#[0-9a-f]{3,8}$/i.test(raw)) return raw.toLowerCase();
+  if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i.test(raw)) {
+    return raw.toLowerCase().replace(/\s+/g, '');
+  }
+  return '';
+}
+
+function sanitizeInlineStyle(style) {
+  const out = [];
+  for (const part of String(style ?? '').split(';')) {
+    const idx = part.indexOf(':');
+    if (idx <= 0) continue;
+    const prop = part.slice(0, idx).trim().toLowerCase();
+    if (prop !== 'color' && prop !== 'background-color') continue;
+    const color = sanitizeCssColor(part.slice(idx + 1));
+    if (color) out.push(`${prop}:${color}`);
+  }
+  return out.slice(0, 2).join(';');
+}
+
+/* 图片：允许 http(s) 与 Vault 相对路径；拒绝 data:/blob:/javascript:，实际附件通过 resolveMedia 在 DOM 中解析 */
+function sanitizeImageSrc(raw) {
+  const url = String(raw ?? '').trim();
+  if (!url) return '';
+  if (/^https?:\/\//i.test(url)) {
+    if (/[\s"'<>`\\]/.test(url)) return '';
+    return url;
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(url)) return '';
+  if (url.startsWith('//')) return '';
+  if (!/^[./]?[\w\u4e00-\u9fff%\-./#?=&@+~!*,;()]+$/u.test(url)) return '';
+  return url;
+}
+
+function isAttachmentUrl(url) {
+  return /^(?:\.\/)?attachments\//i.test(String(url ?? '').trim());
+}
+
 /* --------------------------------------------------------------------------
    内联 Markdown -> 安全 HTML
    -------------------------------------------------------------------------- */
@@ -143,7 +209,7 @@ function isWordChar(ch) {
   return Boolean(ch) && /[\p{L}\p{N}]/u.test(ch);
 }
 
-function matchLink(text, start) {
+function matchLink(text, start, options = {}) {
   if (text[start] !== '[') return null;
   let i = start + 1;
   let depth = 1;
@@ -165,7 +231,7 @@ function matchLink(text, start) {
   }
   if (i >= text.length || depth !== 0) return null;
   if (text[i + 1] !== '(') return null;
-  if (!label.trim()) return null;
+  if (!label.trim() && !(options && options.allowEmptyLabel)) return null;
   let j = i + 2;
   let paren = 1;
   let url = '';
@@ -337,9 +403,11 @@ function parseInlineMd(text, inLink) {
       continue;
     }
     if (ch === '!' && text[i + 1] === '[') {
-      const link = matchLink(text, i + 1);
+      const link = matchLink(text, i + 1, { allowEmptyLabel: true });
       if (link) {
-        out += parseInlineMd(link.label, true);
+        const safeImg = sanitizeImageSrc(link.url);
+        if (safeImg) out += `<img src="${escapeHtml(safeImg)}" alt="${escapeHtml(link.label)}" loading="lazy">`;
+        else out += parseInlineMd(link.label, true);
         i = link.end;
         continue;
       }
@@ -365,6 +433,31 @@ function parseInlineMd(text, inLink) {
       i += 1;
       continue;
     }
+    if (ch === '<') {
+      const openM = text.slice(i).match(/^<span\b([^>]*)>/i);
+      if (openM) {
+        const attrs = parseHtmlAttrs(openM[1]);
+        const style = sanitizeInlineStyle(attrs.style);
+        const innerStart = i + openM[0].length;
+        let depth = 1;
+        let closeStart = -1;
+        let closeEnd = -1;
+        const tagRe = /<\/?span\b[^>]*>/gi;
+        tagRe.lastIndex = innerStart;
+        let m;
+        while ((m = tagRe.exec(text))) {
+          if (/^<\//.test(m[0])) depth -= 1; else depth += 1;
+          if (depth === 0) { closeStart = m.index; closeEnd = m.index + m[0].length; break; }
+        }
+        if (closeStart !== -1) {
+          const inner = parseInlineMd(text.slice(innerStart, closeStart), inLink);
+          if (style) out += `<span style="${escapeHtml(style)}">${inner}</span>`;
+          else out += inner;
+          i = closeEnd;
+          continue;
+        }
+      }
+    }
     if (ch === '*' || ch === '_' || ch === '~') {
       const emph = parseEmphasis(text, i);
       if (emph) {
@@ -386,7 +479,7 @@ function parseInlineMd(text, inLink) {
     let j = i + 1;
     while (j < n) {
       const c = text[j];
-      if (c === '\\' || c === '`' || c === '*' || c === '_' || c === '~' || c === '[' || c === '!' || c === '\n') break;
+      if (c === '\\' || c === '`' || c === '*' || c === '_' || c === '~' || c === '[' || c === '!' || c === '<' || c === '\n') break;
       j += 1;
     }
     out += escapeHtml(text.slice(i, j));
@@ -414,6 +507,7 @@ const INLINE_TAG_MAP = {
   del: 'del', s: 'del', strike: 'del',
   code: 'code',
   a: 'a',
+  span: 'span',
   br: 'br',
 };
 const VOID_HTML_TAGS = new Set(['br', 'img', 'hr', 'input', 'meta', 'link', 'area', 'base', 'col', 'embed', 'param', 'source', 'track', 'wbr']);
@@ -468,14 +562,21 @@ function parseInlineHtmlTree(html) {
         if (name === 'br') { append({ kind: 'br' }); continue; }
         if (name === 'img') {
           const attrs = parseHtmlAttrs(attrText);
+          const src = sanitizeImageSrc(attrs['data-attach'] || attrs.src || '');
           const alt = attrs.alt ? String(attrs.alt) : '';
-          if (alt) append({ kind: 'text', text: alt });
+          if (src) append({ kind: 'img', src, alt });
+          else if (alt) append({ kind: 'text', text: alt });
           continue;
         }
         const canonical = INLINE_TAG_MAP[name] || null;
         if (canonical) {
-          const attrs = canonical === 'a' ? parseHtmlAttrs(attrText) : {};
-          const node = { kind: 'el', tag: canonical, attrs: canonical === 'a' ? { href: attrs.href || '' } : {}, children: [] };
+          const attrs = canonical === 'a' || canonical === 'span' ? parseHtmlAttrs(attrText) : {};
+          const nodeAttrs = canonical === 'a'
+            ? { href: attrs.href || '' }
+            : canonical === 'span'
+              ? { style: sanitizeInlineStyle(attrs.style) }
+              : {};
+          const node = { kind: 'el', tag: canonical, attrs: nodeAttrs, children: [] };
           append(node);
           if (!selfClose) stack.push({ tagName: name, node, children: node.children });
         } else if (!selfClose) {
@@ -501,6 +602,7 @@ function nodesPlainLength(nodes) {
   for (const node of nodes) {
     if (node.kind === 'text') len += node.text.length;
     else if (node.kind === 'br') len += 1;
+    else if (node.kind === 'img') len += 1;
     else if (node.kind === 'el') len += nodesPlainLength(node.children);
   }
   return len;
@@ -511,6 +613,7 @@ function nodesPlainText(nodes) {
   for (const node of nodes) {
     if (node.kind === 'text') out += node.text;
     else if (node.kind === 'br') out += '\n';
+    else if (node.kind === 'img') out += '\uFFFC';
     else if (node.kind === 'el') out += nodesPlainText(node.children);
   }
   return out;
@@ -524,6 +627,10 @@ function nodesToHtml(nodes) {
       continue;
     }
     if (node.kind === 'br') { out += '<br>'; continue; }
+    if (node.kind === 'img') {
+      out += `<img src="${escapeHtml(node.src || '')}" alt="${escapeHtml(node.alt || '')}" loading="lazy">`;
+      continue;
+    }
     if (node.kind !== 'el') continue;
     if (node.tag === 'code') {
       const text = nodesPlainText(node.children).replace(/\u00A0/g, ' ');
@@ -537,6 +644,10 @@ function nodesToHtml(nodes) {
       if (!url) { out += inner; continue; }
       const external = /^https?:/i.test(url);
       out += `<a href="${escapeHtml(url)}"${external ? ' target="_blank" rel="noopener noreferrer"' : ''}>${inner}</a>`;
+    } else if (node.tag === 'span') {
+      const style = sanitizeInlineStyle(node.attrs && node.attrs.style);
+      if (style) out += `<span style="${escapeHtml(style)}">${inner}</span>`;
+      else out += inner;
     } else if (node.tag === 'strong' || node.tag === 'em' || node.tag === 'del') {
       out += `<${node.tag}>${inner}</${node.tag}>`;
     } else {
@@ -549,6 +660,7 @@ function nodesToHtml(nodes) {
 function cloneInlineNode(node) {
   if (node.kind === 'text') return { kind: 'text', text: node.text };
   if (node.kind === 'br') return { kind: 'br' };
+  if (node.kind === 'img') return { kind: 'img', src: node.src || '', alt: node.alt || '' };
   if (node.kind === 'el') {
     return {
       kind: 'el',
@@ -585,6 +697,9 @@ function splitNodesAt(nodes, offset) {
         done = true;
       }
     } else if (node.kind === 'br') {
+      if (remaining >= 1) { left.push(node); remaining -= 1; }
+      else { right.push(node); done = true; }
+    } else if (node.kind === 'img') {
       if (remaining >= 1) { left.push(node); remaining -= 1; }
       else { right.push(node); done = true; }
     } else if (node.kind === 'el') {
@@ -631,7 +746,7 @@ function sanitizeInlineHtml(html) {
 
 function inlineHtmlToPlainText(html) {
   try {
-    return nodesPlainText(parseInlineHtmlTree(html));
+    return nodesPlainText(parseInlineHtmlTree(html)).replace(/\uFFFC/g, '');
   } catch (_) {
     return '';
   }
@@ -683,6 +798,10 @@ function nodesToMarkdown(nodes, ctx) {
       out += '  \n';
       continue;
     }
+    if (node.kind === 'img') {
+      out += `![${escapeMarkdownText(node.alt || '')}](${encodeMarkdownUrl(node.src || '')})`;
+      continue;
+    }
     if (node.kind !== 'el') continue;
     const tag = node.tag;
     if (tag === 'code') {
@@ -699,6 +818,14 @@ function nodesToMarkdown(nodes, ctx) {
       if (!url) { out += inner; continue; }
       if (!inner) continue;
       out += `[${inner}](${encodeMarkdownUrl(url)})`;
+      continue;
+    }
+    if (tag === 'span') {
+      const style = sanitizeInlineStyle(node.attrs && node.attrs.style);
+      const inner = nodesToMarkdown(node.children, ctx);
+      if (!inner) continue;
+      if (style) out += `<span style="${style}">${inner}</span>`;
+      else out += inner;
       continue;
     }
     if (ctx.tags.includes(tag)) {
@@ -1395,6 +1522,8 @@ const SLASH_COMMANDS = [
   { id: 'table', label: '表格', glyph: '▦', desc: '3×3 表格', keywords: ['table', 'grid', '表格'] },
   { id: 'divider', label: '分割线', glyph: '—', desc: '水平分割线', keywords: ['divider', 'hr', 'separator', 'line', '分割线'] },
   { id: 'link', label: '链接', glyph: '↗', desc: '插入链接', keywords: ['link', 'url', 'a', '链接'] },
+  { id: 'image', label: '图片', glyph: '▣', desc: '插入本地图片', keywords: ['image', 'img', 'picture', 'photo', '图片', '插图'] },
+  { id: 'file', label: '文件', glyph: '▤', desc: '插入附件文件', keywords: ['file', 'attachment', 'attach', '文件', '附件'] },
 ];
 
 function filterSlashCommands(query) {
@@ -1450,6 +1579,8 @@ export function createRichEditor(options = {}) {
   const slash = { open: false, blockId: null, start: 0, end: 0, query: '', items: [], index: 0, dismissed: '' };
   const linkPopover = { open: false, range: null, contentEl: null, blockId: null };
   const blockMenu = { open: false, blockId: '', mode: '', suppressClickUntil: 0 };
+  const colorPicker = { open: false, prop: 'color', rect: null };
+  const ctxMenu = { open: false, blockId: '', hasSelection: false, kind: '', menu: null };
 
   /* ---------- 基础 DOM 引用 ---------- */
 
@@ -1471,6 +1602,7 @@ export function createRichEditor(options = {}) {
     const canonical = sanitizeInlineHtml(html ?? '');
     contentEl.innerHTML = canonical;
     renderedContent.set(contentEl, { kind: 'html', html: canonical });
+    hydrateMedia(contentEl);
     return canonical;
   }
 
@@ -1480,6 +1612,7 @@ export function createRichEditor(options = {}) {
     if (prev && prev.kind === 'html' && prev.html === canonical) return canonical;
     contentEl.innerHTML = canonical;
     renderedContent.set(contentEl, { kind: 'html', html: canonical });
+    hydrateMedia(contentEl);
     return canonical;
   }
 
@@ -1489,6 +1622,56 @@ export function createRichEditor(options = {}) {
     if (prev && prev.kind === 'code' && prev.text === value) return;
     codeEl.textContent = value;
     renderedContent.set(codeEl, { kind: 'code', text: value });
+  }
+
+  function resolveMediaUrl(path) {
+    try {
+      if (typeof opts.resolveMedia === 'function') {
+        const val = opts.resolveMedia(String(path || ''));
+        if (typeof val === 'string') return val;
+      }
+    } catch (_) { /* 忽略 */ }
+    return '';
+  }
+
+  function hydrateMedia(scope) {
+    if (!scope || typeof scope.querySelectorAll !== 'function') return;
+    scope.querySelectorAll('img').forEach((img) => {
+      const rawSrc = img.getAttribute('src') || '';
+      let canonical = img.getAttribute('data-attach') || '';
+      if (!canonical && rawSrc && !/^(?:data:|blob:)/i.test(rawSrc)) {
+        const safeRaw = sanitizeImageSrc(rawSrc);
+        if (safeRaw) canonical = safeRaw;
+      }
+      if (!canonical) return;
+      const safe = sanitizeImageSrc(canonical);
+      if (!safe) return;
+      img.setAttribute('data-attach', safe);
+      img.setAttribute('contenteditable', 'false');
+      const resolved = resolveMediaUrl(safe);
+      if (resolved) img.setAttribute('src', resolved);
+      else if (!rawSrc || /^attachments\//i.test(rawSrc)) img.setAttribute('src', safe);
+      if (img.getAttribute('alt') === null) img.setAttribute('alt', '');
+      img.setAttribute('loading', 'lazy');
+    });
+    scope.querySelectorAll('a[href]').forEach((a) => {
+      const rawHref = a.getAttribute('href') || '';
+      let canonical = a.getAttribute('data-attach') || '';
+      if (!canonical && rawHref && !/^(?:https?:|mailto:|#|data:|blob:)/i.test(rawHref)) {
+        const safeRaw = sanitizeUrl(rawHref);
+        if (safeRaw && isAttachmentUrl(safeRaw)) canonical = safeRaw;
+      }
+      if (!canonical) return;
+      const safe = sanitizeUrl(canonical);
+      if (!safe || !isAttachmentUrl(safe)) return;
+      a.setAttribute('data-attach', safe);
+      a.classList.add('rm-attachment-link');
+      const label = String(a.textContent || '').trim() || safe.split('/').pop() || '附件';
+      a.setAttribute('download', label);
+      const resolved = resolveMediaUrl(safe);
+      if (resolved) a.setAttribute('href', resolved);
+      a.title = `附件：${label}`;
+    });
   }
 
   function tableToolsDom(block) {
@@ -1829,6 +2012,8 @@ export function createRichEditor(options = {}) {
     closeLinkPopover(false);
     hideSelectionTools();
     hideBlockMenu();
+    hideColorPicker();
+    hideContextMenu();
     const firstEditable = blocks.find((block) => canHoldCaret(block.type)) || blocks[0];
     lastActiveBlockId = firstEditable ? firstEditable.id : null;
     lastSelectionSig = '';
@@ -1904,6 +2089,8 @@ export function createRichEditor(options = {}) {
     ['strike', 'S', '删除线'],
     ['code', '</>', '行内代码'],
     ['link', '链接', '插入或移除链接 (Ctrl+K)'],
+    ['color', 'A', '文字颜色'],
+    ['bg', '▨', '背景高亮'],
     ['clear', '清除格式', '清除文字格式'],
   ];
   for (const [cmd, label, title] of selCmdDefs) {
@@ -1919,6 +2106,8 @@ export function createRichEditor(options = {}) {
     else if (cmd === 'italic') glyph.className = 're-sel-glyph is-italic';
     else if (cmd === 'strike') glyph.className = 're-sel-glyph is-strike';
     else if (cmd === 'code') glyph.className = 're-sel-glyph is-mono';
+    else if (cmd === 'color') glyph.className = 're-sel-glyph is-color';
+    else if (cmd === 'bg') glyph.className = 're-sel-glyph is-bg';
     else glyph.className = 're-sel-glyph is-label';
     glyph.textContent = label;
     btn.appendChild(glyph);
@@ -1929,9 +2118,28 @@ export function createRichEditor(options = {}) {
   blockMenuEl.hidden = true;
   blockMenuEl.setAttribute('role', 'menu');
   blockMenuEl.style.position = 'fixed';
+  const colorPopEl = rootDoc.createElement('div');
+  colorPopEl.className = 're-color-pop';
+  colorPopEl.hidden = true;
+  colorPopEl.setAttribute('role', 'dialog');
+  colorPopEl.setAttribute('aria-label', '文字颜色');
+  colorPopEl.style.position = 'fixed';
+  const ctxMenuEl = rootDoc.createElement('div');
+  ctxMenuEl.className = 're-ctx-menu';
+  ctxMenuEl.hidden = true;
+  ctxMenuEl.setAttribute('role', 'menu');
+  ctxMenuEl.style.position = 'fixed';
+  const ctxSubEl = rootDoc.createElement('div');
+  ctxSubEl.className = 're-ctx-sub';
+  ctxSubEl.hidden = true;
+  ctxSubEl.setAttribute('role', 'menu');
+  ctxSubEl.style.position = 'fixed';
   const floatingHost = rootDoc.body || editorEl;
   floatingHost.appendChild(selToolsEl);
   floatingHost.appendChild(blockMenuEl);
+  floatingHost.appendChild(colorPopEl);
+  floatingHost.appendChild(ctxMenuEl);
+  floatingHost.appendChild(ctxSubEl);
 
   while (root.firstChild) root.removeChild(root.firstChild);
   root.appendChild(editorEl);
@@ -2007,7 +2215,8 @@ export function createRichEditor(options = {}) {
     if (!node) return 0;
     if (node.nodeType === 3) return String(node.nodeValue || '').length;
     if (node.nodeType !== 1) return 0;
-    if (node.nodeName.toLowerCase() === 'br') return 1;
+    const nodeName = node.nodeName.toLowerCase();
+    if (nodeName === 'br' || nodeName === 'img') return 1;
     let total = 0;
     for (const child of Array.from(node.childNodes)) total += countNodePlain(child);
     return total;
@@ -2032,7 +2241,8 @@ export function createRichEditor(options = {}) {
       }
       if (node.nodeType === 3) { total += String(node.nodeValue || '').length; return; }
       if (node.nodeType !== 1) return;
-      if (node.nodeName.toLowerCase() === 'br') { total += 1; return; }
+      const nodeName = node.nodeName.toLowerCase();
+      if (nodeName === 'br' || nodeName === 'img') { total += 1; return; }
       for (const child of Array.from(node.childNodes)) {
         if (found) return;
         walk(child);
@@ -2070,7 +2280,7 @@ export function createRichEditor(options = {}) {
       }
       if (node.nodeType !== 1) return;
       const tag = node.nodeName.toLowerCase();
-      if (tag === 'br') {
+      if (tag === 'br' || tag === 'img') {
         if (remaining === 0) {
           range.setStartBefore(node);
           range.collapse(true);
@@ -2108,7 +2318,9 @@ export function createRichEditor(options = {}) {
     const walk = (node) => {
       if (node.nodeType === 3) { out += String(node.nodeValue || ''); return; }
       if (node.nodeType !== 1) return;
-      if (node.nodeName.toLowerCase() === 'br') { out += '\n'; return; }
+      const nodeName = node.nodeName.toLowerCase();
+      if (nodeName === 'br') { out += '\n'; return; }
+      if (nodeName === 'img') { out += '\uFFFC'; return; }
       for (const child of Array.from(node.childNodes)) walk(child);
     };
     walk(el);
@@ -2149,6 +2361,18 @@ export function createRichEditor(options = {}) {
       const tag = node.nodeName.toLowerCase();
       if (tag === 'br') return '<br>';
       if (tag === 'script' || tag === 'style') return '';
+      if (tag === 'img') {
+        const src = sanitizeImageSrc(node.getAttribute('data-attach') || node.getAttribute('src') || '');
+        if (!src) return '';
+        const alt = node.getAttribute('alt') || '';
+        return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" loading="lazy">`;
+      }
+      if (tag === 'span') {
+        const style = sanitizeInlineStyle(node.getAttribute('style'));
+        const inner = serializeChildren(node);
+        if (!inner) return '';
+        return style ? `<span style="${escapeHtml(style)}">${inner}</span>` : inner;
+      }
       if (tag === 'code') {
         const text = extractTextWithBreaks(node).replace(/\u00A0/g, ' ');
         return text ? `<code>${escapeHtml(text)}</code>` : '';
@@ -2168,7 +2392,7 @@ export function createRichEditor(options = {}) {
       if (tag === 'a') {
         const inner = serializeChildren(node);
         if (!inner) return '';
-        const url = sanitizeUrl(node.getAttribute('href'));
+        const url = sanitizeUrl(node.getAttribute('data-attach') || node.getAttribute('href'));
         if (!url) return inner;
         const external = /^https?:/i.test(url);
         return `<a href="${escapeHtml(url)}"${external ? ' target="_blank" rel="noopener noreferrer"' : ''}>${inner}</a>`;
@@ -2393,6 +2617,9 @@ export function createRichEditor(options = {}) {
 
   function scheduleChange() {
     if (destroyed) return;
+    if (typeof opts.onTouch === 'function') {
+      try { opts.onTouch(); } catch (_) { /* 忽略 */ }
+    }
     if (changeTimer) win.clearTimeout(changeTimer);
     changeTimer = win.setTimeout(() => {
       changeTimer = 0;
@@ -2631,6 +2858,22 @@ export function createRichEditor(options = {}) {
       scheduleChange();
       emitSelection(true);
       openLinkPopover();
+      return true;
+    }
+
+    if (cmd.id === 'image' || cmd.id === 'file') {
+      const next = blocks.slice();
+      next[idx] = applyBlockTypeConversion(block, 'paragraph', { html: newHtml });
+      blocks = next;
+      syncDom(blocks);
+      focusBlockCaret(block.id, tokenStart);
+      scheduleChange();
+      emitSelection(true);
+      if (typeof opts.onPickMedia === 'function') {
+        try { opts.onPickMedia(cmd.id); } catch (error) { reportError(error); }
+      } else {
+        reportError('当前环境不支持插入图片 / 文件');
+      }
       return true;
     }
 
@@ -3503,33 +3746,42 @@ export function createRichEditor(options = {}) {
     const pasteTarget = event.target;
     if (!pasteTarget || !pasteTarget.closest || !pasteTarget.closest('.re-block')) return;
     const cd = event.clipboardData || (typeof win.clipboardData !== 'undefined' ? win.clipboardData : null);
-    let hasImage = false;
+    let imageFile = null;
     let text = '';
     try {
       if (cd) {
-        const types = Array.from(cd.types || []);
         const files = cd.files ? Array.from(cd.files) : [];
-        if (files.some((file) => file && /^image\//i.test(file.type || ''))) hasImage = true;
-        if (!hasImage && cd.items) {
+        imageFile = files.find((file) => file && /^image\//i.test(file.type || '')) || null;
+        if (!imageFile && cd.items) {
           for (const item of Array.from(cd.items)) {
-            if (item && item.kind === 'file' && /^image\//i.test(item.type || '')) { hasImage = true; break; }
+            if (item && item.kind === 'file' && /^image\//i.test(item.type || '')) {
+              imageFile = typeof item.getAsFile === 'function' ? item.getAsFile() : null;
+              if (imageFile) break;
+            }
           }
         }
         text = cd.getData ? String(cd.getData('text/plain') || '') : '';
-        if (!hasImage && !text) {
+        if (!imageFile && !text) {
           const html = cd.getData ? String(cd.getData('text/html') || '') : '';
-          if (/<img\b/i.test(html)) hasImage = true;
-        }
-        if (!hasImage && !text && types.includes('Files')) {
-          // 非图片附件忽略（但若类型为 image 已在上面处理）
+          if (/<img\b/i.test(html)) {
+            if (files.length) imageFile = files.find((file) => file && /^image\//i.test(file.type || '')) || files[0] || null;
+          }
         }
       }
     } catch (_) { /* 忽略剪贴板读取异常 */ }
     // 始终阻止富文本 HTML 直接注入
     event.preventDefault();
     if (readOnly) return;
-    if (hasImage) {
-      reportError('暂不支持粘贴图片，请使用图床或附件');
+    if (imageFile) {
+      if (typeof opts.onPasteFiles === 'function') {
+        const point = captureInsertPoint();
+        try {
+          const res = opts.onPasteFiles([imageFile], point);
+          if (res && typeof res.catch === 'function') res.catch(reportError);
+        } catch (error) { reportError(error); }
+      } else {
+        reportError('当前环境不支持插入剪贴板图片');
+      }
       return;
     }
     if (slash.open) hideSlash();
@@ -3722,6 +3974,18 @@ export function createRichEditor(options = {}) {
       const targetEl = elementFromNode(target);
       if (!targetEl || !selToolsEl.contains(targetEl)) hideSelectionTools();
     }
+    if (colorPicker.open) {
+      const targetEl = elementFromNode(target);
+      if (!targetEl || !colorPopEl.contains(targetEl)) {
+        hideColorPicker();
+        win.setTimeout(() => { if (!destroyed) updateSelectionTools(); }, 0);
+      }
+    }
+    if (ctxMenu.open) {
+      const targetEl = elementFromNode(target);
+      const inside = targetEl && (ctxMenuEl.contains(targetEl) || ctxSubEl.contains(targetEl));
+      if (!inside) hideContextMenu();
+    }
   }
 
   function handleSelectionMaybe() {
@@ -3850,6 +4114,7 @@ export function createRichEditor(options = {}) {
     if (readOnly) return;
     const anchor = targetEl ? targetEl.closest('a[href]') : null;
     if (!anchor || !editorEl.contains(anchor)) return;
+    if (anchor.classList.contains('rm-attachment-link')) return;
     if (event.ctrlKey || event.metaKey) return;
     event.preventDefault();
   }
@@ -3859,7 +4124,7 @@ export function createRichEditor(options = {}) {
   }
 
   function updateSelectionTools() {
-    if (destroyed || readOnly || slash.open || linkPopover.open || blockMenu.open) {
+    if (destroyed || readOnly || slash.open || linkPopover.open || blockMenu.open || colorPicker.open) {
       hideSelectionTools();
       return;
     }
@@ -3920,10 +4185,558 @@ export function createRichEditor(options = {}) {
     event.stopPropagation();
     if (destroyed || readOnly) return;
     const cmd = btn.dataset.selCmd || '';
+    if (cmd === 'color' || cmd === 'bg') {
+      openColorPicker(cmd === 'bg' ? 'background-color' : 'color', btn);
+      return;
+    }
     if (cmd === 'clear') clearFormat();
     else if (cmd === 'link') toggleInline('link');
     else toggleInline(cmd);
     hideSelectionTools();
+    win.setTimeout(() => { if (!destroyed) updateSelectionTools(); }, 0);
+  }
+
+  function hideColorPicker() {
+    colorPicker.open = false;
+    colorPicker.rect = null;
+    if (!colorPopEl.hidden) colorPopEl.hidden = true;
+    colorPopEl.textContent = '';
+  }
+
+  function openColorPicker(rawProp, anchorEl) {
+    if (destroyed || readOnly) return false;
+    const prop = rawProp === 'background-color' || rawProp === 'bg' || rawProp === 'highlight' ? 'background-color' : 'color';
+    hideSlash();
+    closeLinkPopover(false);
+    hideBlockMenu();
+    const palette = prop === 'background-color' ? HIGHLIGHT_COLOR_PALETTE : TEXT_COLOR_PALETTE;
+    let rect = null;
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+      rect = anchorEl.getBoundingClientRect();
+    } else if (anchorEl && typeof anchorEl === 'object' && Number.isFinite(Number(anchorEl.left))) {
+      rect = { left: Number(anchorEl.left), top: Number(anchorEl.top), right: Number(anchorEl.right ?? anchorEl.left), bottom: Number(anchorEl.bottom ?? anchorEl.top) };
+    }
+    if (!rect) {
+      const sel = getGlobalSelection();
+      if (sel && sel.rangeCount) {
+        try { rect = sel.getRangeAt(0).getBoundingClientRect(); } catch (_) { rect = null; }
+      }
+    }
+    colorPicker.prop = prop;
+    colorPicker.open = true;
+    colorPicker.rect = rect ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } : null;
+    colorPopEl.textContent = '';
+    const title = rootDoc.createElement('div');
+    title.className = 're-color-title';
+    title.textContent = prop === 'background-color' ? '背景高亮' : '文字颜色';
+    colorPopEl.appendChild(title);
+    const row = rootDoc.createElement('div');
+    row.className = 're-color-row';
+    for (const item of palette) {
+      const btn = rootDoc.createElement('button');
+      btn.type = 'button';
+      btn.className = `re-color-swatch${item.value ? '' : ' is-default'}`;
+      btn.dataset.colorProp = prop;
+      btn.dataset.colorValue = item.value;
+      btn.title = item.label;
+      btn.setAttribute('aria-label', item.label);
+      if (item.value) {
+        if (prop === 'background-color') btn.style.backgroundColor = item.value;
+        else btn.style.color = item.value;
+        btn.textContent = 'A';
+      } else {
+        btn.textContent = prop === 'background-color' ? '无' : '自动';
+      }
+      row.appendChild(btn);
+    }
+    colorPopEl.appendChild(row);
+    colorPopEl.hidden = false;
+    const width = colorPopEl.offsetWidth || 230;
+    const height = colorPopEl.offsetHeight || 76;
+    const winW = win.innerWidth || 1024;
+    const winH = win.innerHeight || 768;
+    let left = rect ? rect.left : Math.max(8, winW / 2 - width / 2);
+    let top = rect ? rect.bottom + 6 : Math.max(8, winH / 2 - height / 2);
+    if (left + width > winW - 8) left = winW - width - 8;
+    if (left < 8) left = 8;
+    if (top + height > winH - 8) top = Math.max(8, (rect ? rect.top - height - 6 : 8));
+    colorPopEl.style.left = `${Math.round(left)}px`;
+    colorPopEl.style.top = `${Math.round(top)}px`;
+    return true;
+  }
+
+  function toggleInlineColor(rawProp, rawValue) {
+    if (destroyed || readOnly) return false;
+    const prop = rawProp === 'background-color' || rawProp === 'bg' || rawProp === 'highlight' ? 'background-color' : 'color';
+    const raw = String(rawValue ?? '').trim();
+    const value = raw ? sanitizeCssColor(raw) : '';
+    if (raw && !value) return false;
+    const ctx = getSelectionContext();
+    if (!ctx || ctx.kind === 'code' || !ctx.sel || ctx.sel.isCollapsed) return false;
+    const scope = ctx.contentEl;
+    if (!scope) return false;
+    if (!(scope.contains(ctx.range.commonAncestorContainer) || ctx.range.commonAncestorContainer === scope)) return false;
+    const existing = Array.from(scope.querySelectorAll('span[style]')).filter((span) => {
+      const st = sanitizeInlineStyle(span.getAttribute('style'));
+      if (!st.split(';').some((decl) => decl.startsWith(`${prop}:`))) return false;
+      try { return ctx.range.intersectsNode(span); } catch (_) { return false; }
+    });
+    if (!value) {
+      for (const span of existing) unwrapElement(span);
+      readBlockFromDom(ctx.blockEl, ctx.block);
+      scheduleChange();
+      emitSelection(true);
+      return true;
+    }
+    try {
+      const span = rootDoc.createElement('span');
+      span.style.setProperty(prop, value);
+      const frag = ctx.range.extractContents();
+      span.appendChild(frag);
+      ctx.range.insertNode(span);
+      const sel = getGlobalSelection();
+      if (sel) {
+        const range2 = rootDoc.createRange();
+        range2.selectNodeContents(span);
+        sel.removeAllRanges();
+        sel.addRange(range2);
+      }
+      readBlockFromDom(ctx.blockEl, ctx.block);
+      scheduleChange();
+      emitSelection(true);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function onColorPickClick(event) {
+    const targetEl = elementFromNode(event.target);
+    const btn = targetEl ? targetEl.closest('[data-color-prop]') : null;
+    if (!btn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (destroyed || readOnly) { hideColorPicker(); return; }
+    const prop = btn.dataset.colorProp || 'color';
+    const value = btn.dataset.colorValue || '';
+    const ok = toggleInlineColor(prop, value);
+    hideColorPicker();
+    if (!ok) reportError('请先选中要设置颜色的文字');
+    win.setTimeout(() => { if (!destroyed) updateSelectionTools(); }, 0);
+  }
+
+  function captureInsertPoint() {
+    const ctx = getSelectionContext();
+    if (!ctx || ctx.kind === 'code') return null;
+    const offset = ctx.kind === 'inline' ? getCaretOffset(ctx) : null;
+    let cell = null;
+    if (ctx.kind === 'table' && ctx.cell) {
+      const row = Number(ctx.cell.dataset.row);
+      const col = Number(ctx.cell.dataset.col);
+      if (Number.isInteger(row) && Number.isInteger(col)) cell = { row, col };
+    }
+    return { blockId: ctx.block.id, kind: ctx.kind, offset, cell };
+  }
+
+  function insertMediaFallbackNode(buildHtml, baseId, hydrateTarget) {
+    const html = buildHtml();
+    if (!html) return false;
+    const block = makeBlock('paragraph', { html });
+    const idx = baseId ? getBlockIndex(baseId) : -1;
+    const next = blocks.slice();
+    if (idx >= 0) next.splice(idx + 1, 0, block);
+    else next.push(block);
+    blocks = next;
+    syncDom(blocks);
+    const el = elements.get(block.id);
+    if (el) hydrateMedia(el);
+    lastActiveBlockId = block.id;
+    focusBlockCaret(block.id, null);
+    scheduleChange();
+    emitOutline(false);
+    emitSelection(true);
+    return true;
+  }
+
+  function insertImage(media = {}, atPoint = null) {
+    if (destroyed || readOnly) return false;
+    const m = media && typeof media === 'object' ? media : {};
+    const path = sanitizeImageSrc(m.path || m.src || '');
+    if (!path) return false;
+    const url = typeof m.url === 'string' ? m.url : resolveMediaUrl(path);
+    const alt = String(m.alt || m.name || '').trim();
+    const asBlock = Boolean(m.block || m.asBlock);
+    let ctx = null;
+    const point = atPoint || m.point || null;
+    if (asBlock) {
+      ctx = getSelectionContext();
+    } else {
+      if (point && point.blockId) {
+        const target = getBlock(point.blockId);
+        if (target && target.type !== 'code' && target.type !== 'divider') {
+          const focusOpts = point.cell ? { cell: point.cell, toStart: false } : {};
+          focusBlockCaret(point.blockId, point.offset === null || point.offset === undefined ? null : point.offset, focusOpts);
+          ctx = getSelectionContext();
+        }
+      } else {
+        ctx = getSelectionContext();
+      }
+    }
+    if (!asBlock && ctx && ctx.kind !== 'code' && ctx.contentEl) {
+      const img = rootDoc.createElement('img');
+      img.setAttribute('data-attach', path);
+      img.setAttribute('src', url || path);
+      img.setAttribute('alt', alt);
+      img.setAttribute('loading', 'lazy');
+      img.setAttribute('contenteditable', 'false');
+      if (insertNodeAtCaret(img)) {
+        readBlockFromDom(ctx.blockEl, ctx.block);
+        hydrateMedia(ctx.blockEl);
+        scheduleChange();
+        emitSelection(true);
+        return true;
+      }
+    }
+    const baseId = (ctx && ctx.block.id) || (point && point.blockId) || lastActiveBlockId;
+    return insertMediaFallbackNode(
+      () => `<img src="${escapeHtml(path)}" alt="${escapeHtml(alt)}" loading="lazy">`,
+      baseId,
+    );
+  }
+
+  function insertAttachment(media = {}, atPoint = null) {
+    if (destroyed || readOnly) return false;
+    const m = media && typeof media === 'object' ? media : {};
+    const path = sanitizeUrl(m.path || m.src || '');
+    if (!path || !isAttachmentUrl(path)) return false;
+    const name = String(m.name || path.split('/').pop() || '附件').trim() || '附件';
+    const url = typeof m.url === 'string' ? m.url : resolveMediaUrl(path);
+    const asBlock = Boolean(m.block || m.asBlock);
+    let ctx = null;
+    const point = atPoint || m.point || null;
+    if (asBlock) {
+      ctx = getSelectionContext();
+    } else {
+      if (point && point.blockId) {
+        const target = getBlock(point.blockId);
+        if (target && target.type !== 'code' && target.type !== 'divider') {
+          const focusOpts = point.cell ? { cell: point.cell, toStart: false } : {};
+          focusBlockCaret(point.blockId, point.offset === null || point.offset === undefined ? null : point.offset, focusOpts);
+          ctx = getSelectionContext();
+        }
+      } else {
+        ctx = getSelectionContext();
+      }
+    }
+    const buildAnchor = () => {
+      const anchor = rootDoc.createElement('a');
+      anchor.setAttribute('data-attach', path);
+      anchor.setAttribute('href', url || path);
+      anchor.setAttribute('download', name);
+      anchor.className = 'rm-attachment-link';
+      anchor.textContent = name;
+      return anchor;
+    };
+    if (!asBlock && ctx && ctx.kind !== 'code' && ctx.contentEl) {
+      const anchor = buildAnchor();
+      if (insertNodeAtCaret(anchor)) {
+        readBlockFromDom(ctx.blockEl, ctx.block);
+        hydrateMedia(ctx.blockEl);
+        scheduleChange();
+        emitSelection(true);
+        return true;
+      }
+    }
+    const baseId = (ctx && ctx.block.id) || (point && point.blockId) || lastActiveBlockId;
+    return insertMediaFallbackNode(
+      () => `<a href="${escapeHtml(path)}">${escapeHtml(name)}</a>`,
+      baseId,
+    );
+  }
+
+  function applyColor(prop, value) {
+    return toggleInlineColor(prop, value);
+  }
+
+  function makeCtxItem({ label, glyph, shortcut, action, submenu, danger, disabled }) {
+    const btn = rootDoc.createElement('button');
+    btn.type = 'button';
+    btn.className = `re-ctx-item${danger ? ' is-danger' : ''}${submenu ? ' has-sub' : ''}`;
+    btn.setAttribute('role', 'menuitem');
+    btn.disabled = Boolean(disabled);
+    if (action) btn.dataset.ctxAction = action;
+    if (submenu) btn.dataset.ctxSubmenu = submenu;
+    const glyphEl = rootDoc.createElement('span');
+    glyphEl.className = 're-ctx-glyph';
+    glyphEl.textContent = glyph || '';
+    const labelEl = rootDoc.createElement('span');
+    labelEl.className = 're-ctx-label';
+    labelEl.textContent = label;
+    btn.appendChild(glyphEl);
+    btn.appendChild(labelEl);
+    if (shortcut) {
+      const sc = rootDoc.createElement('span');
+      sc.className = 're-ctx-shortcut';
+      sc.textContent = shortcut;
+      btn.appendChild(sc);
+    } else if (submenu) {
+      const arrow = rootDoc.createElement('span');
+      arrow.className = 're-ctx-arrow';
+      arrow.textContent = '›';
+      btn.appendChild(arrow);
+    }
+    return btn;
+  }
+
+  function appendCtxSep() {
+    const sep = rootDoc.createElement('div');
+    sep.className = 're-ctx-sep';
+    ctxMenuEl.appendChild(sep);
+  }
+
+  function hideContextMenu() {
+    ctxMenu.open = false;
+    ctxMenu.blockId = '';
+    ctxMenu.hasSelection = false;
+    ctxMenu.kind = '';
+    if (!ctxMenuEl.hidden) ctxMenuEl.hidden = true;
+    if (!ctxSubEl.hidden) ctxSubEl.hidden = true;
+    ctxMenuEl.textContent = '';
+    ctxSubEl.textContent = '';
+  }
+
+  function openContextMenu(event) {
+    if (destroyed) return;
+    const targetEl = elementFromNode(event.target);
+    if (!targetEl || !editorEl.contains(targetEl)) return;
+    event.preventDefault();
+    hideSlash();
+    closeLinkPopover(false);
+    hideBlockMenu();
+    hideColorPicker();
+    hideSelectionTools();
+    const blockEl = closestBlockElement(targetEl);
+    const block = blockEl ? getBlock(blockEl.dataset.blockId) : null;
+    const context = getSelectionContext();
+    const hasSelection = Boolean(context && context.sel && !context.sel.isCollapsed);
+    const inlineEditable = Boolean(context && (context.kind === 'inline' || context.kind === 'table'));
+    const editable = !readOnly;
+    ctxMenu.open = true;
+    ctxMenu.blockId = block ? block.id : (context?.block?.id || lastActiveBlockId || '');
+    ctxMenu.hasSelection = hasSelection;
+    ctxMenu.kind = context ? context.kind : '';
+    ctxSubEl.hidden = true;
+    ctxSubEl.textContent = '';
+    ctxMenuEl.textContent = '';
+    if (editable && hasSelection && context.kind !== 'code') {
+      ctxMenuEl.appendChild(makeCtxItem({ label: '加粗', glyph: 'B', shortcut: 'Ctrl+B', action: 'bold' }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '斜体', glyph: 'I', shortcut: 'Ctrl+I', action: 'italic' }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '删除线', glyph: 'S', action: 'strike' }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '行内代码', glyph: '</>', action: 'code' }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '清除格式', glyph: '⌫', action: 'clear' }));
+      appendCtxSep();
+      ctxMenuEl.appendChild(makeCtxItem({ label: '文字颜色', glyph: 'A', submenu: 'color' }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '背景高亮', glyph: '▨', submenu: 'background-color' }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '插入 / 编辑链接', glyph: '↗', shortcut: 'Ctrl+K', action: 'link' }));
+      appendCtxSep();
+    }
+    if (editable) {
+      ctxMenuEl.appendChild(makeCtxItem({ label: '剪切', glyph: '✂', shortcut: 'Ctrl+X', action: 'cut', disabled: !hasSelection }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '复制', glyph: '⧉', shortcut: 'Ctrl+C', action: 'copy', disabled: !hasSelection }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '粘贴', glyph: '⇩', shortcut: 'Ctrl+V', action: 'paste', disabled: !inlineEditable && !block }));
+    } else {
+      ctxMenuEl.appendChild(makeCtxItem({ label: '复制', glyph: '⧉', shortcut: 'Ctrl+C', action: 'copy', disabled: !hasSelection }));
+    }
+    if (editable && block) {
+      appendCtxSep();
+      if (block.type === 'table' && context && context.kind === 'table' && context.cell) {
+        ctxMenuEl.appendChild(makeCtxItem({ label: '在下方插入行', glyph: '＋', action: 'table-add-row' }));
+        ctxMenuEl.appendChild(makeCtxItem({ label: '在右侧插入列', glyph: '＋', action: 'table-add-col' }));
+        ctxMenuEl.appendChild(makeCtxItem({ label: '删除当前行', glyph: '－', action: 'table-del-row', danger: true }));
+        ctxMenuEl.appendChild(makeCtxItem({ label: '删除当前列', glyph: '－', action: 'table-del-col', danger: true }));
+        appendCtxSep();
+      }
+      ctxMenuEl.appendChild(makeCtxItem({ label: '上移块', glyph: '↑', action: 'block-up' }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '下移块', glyph: '↓', action: 'block-down' }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '复制块', glyph: '⧉', action: 'block-duplicate' }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '在下方插入块', glyph: '+', action: 'block-insert' }));
+      ctxMenuEl.appendChild(makeCtxItem({ label: '删除块', glyph: '⌫', action: 'block-delete', danger: true }));
+    }
+    ctxMenuEl.hidden = false;
+    const width = ctxMenuEl.offsetWidth || 230;
+    const height = ctxMenuEl.offsetHeight || 320;
+    const winW = win.innerWidth || 1024;
+    const winH = win.innerHeight || 768;
+    let x = Number(event.clientX) || 0;
+    let y = Number(event.clientY) || 0;
+    if (!x && !y) {
+      const rect = targetEl.getBoundingClientRect();
+      x = rect.left + 8;
+      y = rect.top + 8;
+    }
+    let left = x;
+    let top = y;
+    if (left + width > winW - 8) left = winW - width - 8;
+    if (left < 8) left = 8;
+    if (top + height > winH - 8) top = Math.max(8, winH - height - 8);
+    if (top < 8) top = 8;
+    ctxMenuEl.style.left = `${Math.round(left)}px`;
+    ctxMenuEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function openCtxSubmenu(prop, itemEl) {
+    const palette = prop === 'background-color' ? HIGHLIGHT_COLOR_PALETTE : TEXT_COLOR_PALETTE;
+    ctxSubEl.textContent = '';
+    const title = rootDoc.createElement('div');
+    title.className = 're-color-title';
+    title.textContent = prop === 'background-color' ? '背景高亮' : '文字颜色';
+    ctxSubEl.appendChild(title);
+    const row = rootDoc.createElement('div');
+    row.className = 're-color-row';
+    for (const item of palette) {
+      const btn = rootDoc.createElement('button');
+      btn.type = 'button';
+      btn.className = `re-color-swatch${item.value ? '' : ' is-default'}`;
+      btn.dataset.ctxColorProp = prop;
+      btn.dataset.ctxColorValue = item.value;
+      btn.title = item.label;
+      btn.setAttribute('aria-label', item.label);
+      if (item.value) {
+        if (prop === 'background-color') btn.style.backgroundColor = item.value;
+        else btn.style.color = item.value;
+        btn.textContent = 'A';
+      } else {
+        btn.textContent = prop === 'background-color' ? '无' : '自动';
+      }
+      row.appendChild(btn);
+    }
+    ctxSubEl.appendChild(row);
+    ctxSubEl.hidden = false;
+    const itemRect = itemEl.getBoundingClientRect();
+    const width = ctxSubEl.offsetWidth || 230;
+    const height = ctxSubEl.offsetHeight || 76;
+    const winW = win.innerWidth || 1024;
+    const winH = win.innerHeight || 768;
+    let left = itemRect.right + 4;
+    if (left + width > winW - 8) left = Math.max(8, itemRect.left - width - 4);
+    let top = itemRect.top;
+    if (top + height > winH - 8) top = Math.max(8, winH - height - 8);
+    ctxSubEl.style.left = `${Math.round(left)}px`;
+    ctxSubEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function copySelectionFromMenu() {
+    const ctx = getSelectionContext();
+    const sel = getGlobalSelection();
+    if (!ctx || !sel || sel.isCollapsed) return false;
+    let ok = false;
+    try { ok = rootDoc.execCommand('copy'); } catch (_) { ok = false; }
+    if (!ok && typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try { void navigator.clipboard.writeText(sel.toString()); ok = true; } catch (_) { ok = false; }
+    }
+    return ok;
+  }
+
+  function cutSelectionFromMenu() {
+    const ctx = getSelectionContext();
+    if (!ctx || ctx.kind === 'code') return false;
+    let ok = false;
+    try { ok = rootDoc.execCommand('cut'); } catch (_) { ok = false; }
+    if (!ok) {
+      try {
+        ctx.range.deleteContents();
+        ok = true;
+      } catch (_) { ok = false; }
+    }
+    readBlockFromDom(ctx.blockEl, ctx.block);
+    scheduleChange();
+    emitSelection(true);
+    return ok;
+  }
+
+  async function pasteFromMenu() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        const textValue = await navigator.clipboard.readText();
+        if (textValue) { insertClipboardText(textValue); return true; }
+      }
+    } catch (_) { /* 回退 execCommand */ }
+    try {
+      if (rootDoc.execCommand('paste')) return true;
+    } catch (_) { /* 忽略 */ }
+    reportError('无法读取剪贴板，请使用 Ctrl+V 粘贴');
+    return false;
+  }
+
+  function handleContextMenuClick(event) {
+    const targetEl = elementFromNode(event.target);
+    if (!targetEl) return;
+    const colorBtn = targetEl.closest('[data-ctx-color-prop]');
+    if (colorBtn && ctxSubEl.contains(colorBtn)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (destroyed || readOnly) { hideContextMenu(); return; }
+      const prop = colorBtn.dataset.ctxColorProp || 'color';
+      const value = colorBtn.dataset.ctxColorValue || '';
+      const ok = toggleInlineColor(prop, value);
+      hideContextMenu();
+      if (!ok) reportError('请先选中要设置颜色的文字');
+      win.setTimeout(() => { if (!destroyed) updateSelectionTools(); }, 0);
+      return;
+    }
+    const subBtn = targetEl.closest('[data-ctx-submenu]');
+    if (subBtn && ctxMenuEl.contains(subBtn)) {
+      event.preventDefault();
+      event.stopPropagation();
+      openCtxSubmenu(subBtn.dataset.ctxSubmenu || 'color', subBtn);
+      return;
+    }
+    const actionBtn = targetEl.closest('[data-ctx-action]');
+    if (!actionBtn || !ctxMenuEl.contains(actionBtn)) {
+      if (!ctxSubEl.contains(targetEl)) hideContextMenu();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (actionBtn.disabled) return;
+    const action = actionBtn.dataset.ctxAction || '';
+    const blockId = ctxMenu.blockId;
+    hideContextMenu();
+    if (destroyed || readOnly) return;
+    if (action === 'bold' || action === 'italic' || action === 'strike' || action === 'code') {
+      toggleInline(action);
+    } else if (action === 'clear') {
+      clearFormat();
+    } else if (action === 'link') {
+      toggleInline('link');
+    } else if (action === 'copy') {
+      copySelectionFromMenu();
+    } else if (action === 'cut') {
+      cutSelectionFromMenu();
+    } else if (action === 'paste') {
+      void pasteFromMenu();
+    } else if (action === 'block-up') {
+      moveBlockRelative(blockId, -1);
+    } else if (action === 'block-down') {
+      moveBlockRelative(blockId, 1);
+    } else if (action === 'block-duplicate') {
+      duplicateBlock(blockId);
+    } else if (action === 'block-insert') {
+      insertBlock('paragraph', { afterBlockId: blockId, after: true });
+    } else if (action === 'block-delete') {
+      deleteBlockById(blockId);
+    } else if (action.startsWith('table-')) {
+      const map = {
+        'table-add-row': 'add-row',
+        'table-add-col': 'add-col',
+        'table-del-row': 'del-row',
+        'table-del-col': 'del-col',
+      };
+      const toolAction = map[action];
+      const blockEl = blockId ? elements.get(blockId) : null;
+      const toolBtn = toolAction && blockEl ? blockEl.querySelector(`[data-table-action="${toolAction}"]`) : null;
+      if (toolBtn) toolBtn.click();
+    }
     win.setTimeout(() => { if (!destroyed) updateSelectionTools(); }, 0);
   }
 
@@ -3980,6 +4793,10 @@ export function createRichEditor(options = {}) {
         if (!cmd) continue;
         grid.appendChild(makeBlockMenuItem({ action: 'insert', type, label: cmd.label, glyph: cmd.glyph }));
       }
+      if (typeof opts.onPickMedia === 'function') {
+        grid.appendChild(makeBlockMenuItem({ action: 'pick-media', type: 'image', label: '图片', glyph: '▣' }));
+        grid.appendChild(makeBlockMenuItem({ action: 'pick-media', type: 'file', label: '文件', glyph: '▤' }));
+      }
       blockMenuEl.appendChild(grid);
     } else {
       blockMenuEl.appendChild(makeBlockMenuItem({ action: 'move-up', label: '上移', glyph: '↑' }));
@@ -4020,6 +4837,15 @@ export function createRichEditor(options = {}) {
       return;
     }
     hideBlockMenu();
+    if (action === 'pick-media') {
+      const mediaType = btn.dataset.blockMenuType || 'image';
+      if (typeof opts.onPickMedia === 'function') {
+        try { opts.onPickMedia(mediaType); } catch (error) { reportError(error); }
+      } else {
+        reportError('当前环境不支持插入图片 / 文件');
+      }
+      return;
+    }
     if (action === 'insert') {
       const type = btn.dataset.blockMenuType || 'paragraph';
       insertBlock(type, { afterBlockId: blockId, after: true });
@@ -4077,9 +4903,13 @@ export function createRichEditor(options = {}) {
   }
 
   function handleDocBlockMenuKey(event) {
-    if (event.key === 'Escape' && blockMenu.open) {
+    if (event.key !== 'Escape') return;
+    if (blockMenu.open || colorPicker.open || ctxMenu.open) {
       event.preventDefault();
       hideBlockMenu();
+      hideColorPicker();
+      hideContextMenu();
+      win.setTimeout(() => { if (!destroyed) updateSelectionTools(); }, 0);
     }
   }
 
@@ -4095,6 +4925,8 @@ export function createRichEditor(options = {}) {
     closeLinkPopover(false);
     hideSelectionTools();
     hideBlockMenu();
+    hideColorPicker();
+    hideContextMenu();
     const attr = editableAttr();
     editorEl.querySelectorAll('.re-content').forEach((el) => el.setAttribute('contenteditable', attr));
     editorEl.querySelectorAll('.re-table-cell').forEach((el) => el.setAttribute('contenteditable', attr));
@@ -4500,9 +5332,14 @@ export function createRichEditor(options = {}) {
     closeLinkPopover(false);
     hideSelectionTools();
     hideBlockMenu();
+    hideColorPicker();
+    hideContextMenu();
     elements.clear();
     if (selToolsEl.parentNode) selToolsEl.parentNode.removeChild(selToolsEl);
     if (blockMenuEl.parentNode) blockMenuEl.parentNode.removeChild(blockMenuEl);
+    if (colorPopEl.parentNode) colorPopEl.parentNode.removeChild(colorPopEl);
+    if (ctxMenuEl.parentNode) ctxMenuEl.parentNode.removeChild(ctxMenuEl);
+    if (ctxSubEl.parentNode) ctxSubEl.parentNode.removeChild(ctxSubEl);
     if (editorEl.parentNode) editorEl.parentNode.removeChild(editorEl);
   }
 
@@ -4539,12 +5376,19 @@ export function createRichEditor(options = {}) {
   addListener(editorEl, 'click', handleEditorClick);
   addListener(editorEl, 'keyup', handleSelectionMaybe);
   addListener(editorEl, 'mouseup', handleSelectionMaybe);
+  addListener(editorEl, 'contextmenu', openContextMenu);
   addListener(slashEl, 'mousedown', (event) => event.preventDefault());
   addListener(slashEl, 'click', onSlashClick);
   addListener(selToolsEl, 'mousedown', (event) => event.preventDefault());
   addListener(selToolsEl, 'click', onSelToolsClick);
   addListener(blockMenuEl, 'mousedown', (event) => event.preventDefault());
   addListener(blockMenuEl, 'click', onBlockMenuClick);
+  addListener(colorPopEl, 'mousedown', (event) => event.preventDefault());
+  addListener(colorPopEl, 'click', onColorPickClick);
+  addListener(ctxMenuEl, 'mousedown', (event) => event.preventDefault());
+  addListener(ctxMenuEl, 'click', handleContextMenuClick);
+  addListener(ctxSubEl, 'mousedown', (event) => event.preventDefault());
+  addListener(ctxSubEl, 'click', handleContextMenuClick);
   addListener(linkEl, 'mousedown', (event) => event.stopPropagation());
   addListener(linkApplyBtn, 'click', applyLinkPopover);
   addListener(linkCancelBtn, 'click', () => closeLinkPopover(true));
@@ -4560,10 +5404,14 @@ export function createRichEditor(options = {}) {
     if (target && blockMenuEl.contains(target)) return;
     hideSelectionTools();
     hideBlockMenu();
+    hideColorPicker();
+    hideContextMenu();
   }, true);
   addListener(win, 'resize', () => {
     hideSelectionTools();
     hideBlockMenu();
+    hideColorPicker();
+    hideContextMenu();
   });
 
   loadBlocks(markdownToBlocks(opts.initialMarkdown ?? ''), { emitOutline: true });
@@ -4586,8 +5434,13 @@ export function createRichEditor(options = {}) {
     insertBlock,
     duplicateBlock,
     toggleInline,
+    applyColor,
+    openColorPicker,
+    insertImage,
+    insertAttachment,
     insertLink,
     clearFormat,
+    captureInsertPoint,
     scrollToHeading,
     focusHeading,
   };

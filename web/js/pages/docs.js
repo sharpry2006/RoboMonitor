@@ -12,8 +12,8 @@ import {
 } from '../markdown.js';
 import {
   chooseFolderVault, createDoc, deleteDoc, deleteFile, downloadText, exportAllFiles, getDoc, getStorageInfo,
-  importMarkdownFiles, initVault, isFolderSupported, listDocs, listFiles, onVaultChange, refreshVault, renameFile,
-  saveDoc, seedFromLegacy, useBrowserVault,
+  getAttachment, saveAttachment, importMarkdownFiles, initVault, isFolderSupported, listDocs, listFiles, onVaultChange,
+  refreshVault, renameFile, saveDoc, seedFromLegacy, useBrowserVault,
 } from '../vault.js';
 import {
   BLOCK_META, BLOCK_TYPES, blocksToMarkdown, createRichEditor, inlineHtmlToMarkdown, inlineMarkdownToHtml,
@@ -528,6 +528,9 @@ export async function render(root, ctx) {
   let filterSeq = 0;
   let syncBusy = false;
   let sidebarCache = { folders: '', tags: '', foot: '' };
+  const mediaUrls = new Map();
+  const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+  const FILE_MAX_BYTES = 30 * 1024 * 1024;
 
   /* ---------- 小工具 ---------- */
 
@@ -561,6 +564,105 @@ export async function render(root, ctx) {
 
   async function safeRefreshVault() {
     try { await refreshVault(); return true; } catch (_) { return false; }
+  }
+
+  function resolveMediaUrl(path) {
+    return mediaUrls.get(String(path || '')) || '';
+  }
+
+  function extractAttachmentPaths(markdown) {
+    const src = String(markdown || '');
+    const out = new Set();
+    const re = /attachments\/[^\s)"'<>\\)]+/g;
+    let match;
+    while ((match = re.exec(src))) out.add(match[0]);
+    return [...out];
+  }
+
+  async function preloadMedia(markdown) {
+    const paths = extractAttachmentPaths(markdown);
+    for (const path of paths) {
+      if (!path || mediaUrls.has(path)) continue;
+      try {
+        const rec = await getAttachment(path);
+        if (rec && rec.dataUrl) mediaUrls.set(path, rec.dataUrl);
+      } catch (_) { /* 缺失附件保留占位 */ }
+    }
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function triggerMediaPicker(kind) {
+    if (!S.current) { toast('请先打开一篇文档', 'info'); return; }
+    if (S.readOnly) { toast('阅读模式下不能插入图片或文件', 'info'); return; }
+    const input = root.querySelector(kind === 'file' ? '[data-docs-media-file]' : '[data-docs-media-image]');
+    if (!input) return;
+    input.value = '';
+    input.click();
+  }
+
+  async function uploadMediaFile(file, kind = 'file') {
+    if (!file) return null;
+    const imageType = /^image\/(png|jpe?g|gif|webp)$/i.test(file.type || '');
+    const wantsImage = kind === 'image' || imageType;
+    if (wantsImage && !imageType) {
+      toast('仅支持 PNG / JPG / GIF / WebP 图片', 'warning');
+      return null;
+    }
+    const limit = wantsImage ? IMAGE_MAX_BYTES : FILE_MAX_BYTES;
+    if (Number(file.size) > limit) {
+      toast(`${wantsImage ? '图片' : '文件'}超过 ${Math.round(limit / 1024 / 1024)} MB 限制`, 'warning');
+      return null;
+    }
+    const dataUrl = await readFileAsDataUrl(file);
+    const name = String(file.name || (wantsImage ? 'image.png' : '附件')).trim() || (wantsImage ? 'image.png' : '附件');
+    const rec = await saveAttachment({ name, mime: file.type || '', size: file.size || 0, dataUrl });
+    mediaUrls.set(rec.path, rec.dataUrl);
+    return rec;
+  }
+
+  async function insertMediaFiles(files, kind = 'file', point = null) {
+    if (!S.current) { toast('请先打开一篇文档', 'info'); return; }
+    if (S.readOnly) { toast('阅读模式下不能插入图片或文件', 'info'); return; }
+    if (!S.editor) { toast('编辑器尚未就绪', 'info'); return; }
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    let inserted = 0;
+    let insertPoint = point;
+    for (const file of list) {
+      try {
+        const imageByName = /\.(png|jpe?g|gif|webp)$/i.test(String(file?.name || ''));
+        const wantsImage = kind === 'image' || (imageByName && /^image\//i.test(file?.type || ''));
+        const rec = await uploadMediaFile(file, wantsImage ? 'image' : 'file');
+        if (!rec) continue;
+        const isImage = /^image\//i.test(rec.mime || '') || wantsImage;
+        const ok = isImage
+          ? callEditor('insertImage', { path: rec.path, url: rec.dataUrl, alt: rec.name, block: !insertPoint }, insertPoint)
+          : callEditor('insertAttachment', { path: rec.path, url: rec.dataUrl, name: rec.name, size: rec.size, block: !insertPoint }, insertPoint);
+        if (ok) {
+          inserted += 1;
+          editorTouched = true;
+          insertPoint = null;
+        }
+      } catch (error) {
+        toast(error?.message || '插入附件失败', 'error');
+      }
+    }
+    if (inserted && alive) {
+      refreshFormatStateSoon();
+      window.setTimeout(() => {
+        if (!alive || !S.current) return;
+        syncDraftBodyFromEditor();
+        updateStat();
+      }, 200);
+    }
   }
 
   function fallbackDocTitle() {
@@ -765,7 +867,7 @@ export async function render(root, ctx) {
   }
 
   function docExcerptFor(doc) {
-    let excerpt = doc.excerpt;
+    let excerpt = doc.excerpt ? markdownToPlainText(doc.excerpt) : '';
     if (!excerpt) {
       const cached = S.bodyCache.get(doc.path);
       if (cached) {
@@ -967,7 +1069,12 @@ export async function render(root, ctx) {
       fmtBtn('strike', '<span class="docs-fmt-glyph is-strike">S</span>', '删除线', '删除线'),
       fmtBtn('code', '<span class="docs-fmt-glyph is-mono">`</span>', '行内代码', '行内代码'),
       fmtBtn('link', icon('link', 15), '链接', '插入链接 (Ctrl+K)'),
+      fmtBtn('color', '<span class="docs-fmt-glyph is-color">A</span>', '文字颜色', '文字颜色'),
+      fmtBtn('bg', '<span class="docs-fmt-glyph is-bg">▨</span>', '背景高亮', '背景高亮'),
     ].join('');
+    const insertHTML = `<span class="docs-format-sep" aria-hidden="true"></span>
+      <button type="button" class="docs-fmt-btn" data-docs-action="insert-image" title="插入图片（支持粘贴 / 拖拽）" aria-label="插入图片"${disabledAttr}>${icon('image', 15)}</button>
+      <button type="button" class="docs-fmt-btn" data-docs-action="insert-file" title="添加文件附件" aria-label="添加文件"${disabledAttr}>${icon('file', 15)}</button>`;
     const readLabel = S.readOnly ? '退出阅读' : '阅读模式';
     return `<div class="docs-doc-head">
         <div class="docs-title-line">
@@ -1022,6 +1129,7 @@ export async function render(root, ctx) {
           </label>
           <span class="docs-format-sep" aria-hidden="true"></span>
           <span class="docs-format-group">${inlineHTML}</span>
+          ${insertHTML}
         </div>
         <div class="docs-format-modes">
           <button type="button" class="docs-fmt-outline-btn${S.readOnly ? ' is-active' : ''}" data-docs-action="toggle-read" aria-pressed="${S.readOnly}" title="${S.readOnly ? '退出阅读模式，恢复编辑' : '阅读模式（只读）'}" aria-label="切换阅读模式">${icon(S.readOnly ? 'edit' : 'eye', 14)}<span>${readLabel}</span></button>
@@ -1046,6 +1154,8 @@ export async function render(root, ctx) {
           <span class="docs-sb-storage" title="${escapeHTML(storageDisplayLabel(S.storage))}">${icon(storageIcon(S.storage), 12)}<span>${escapeHTML(storageButtonText(S.storage))}</span></span>
         </div>
       </footer>
+      <input type="file" data-docs-media-image accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+      <input type="file" data-docs-media-file multiple hidden>
       <datalist id="docs-folder-list">${FOLDER_SUGGESTIONS.map((folder) => `<option value="${escapeHTML(folder)}"></option>`).join('')}</datalist>`;
   }
 
@@ -1171,6 +1281,10 @@ export async function render(root, ctx) {
         initialMarkdown: String(S.draft?.body ?? ''),
         placeholder: EDITOR_PLACEHOLDER,
         readOnly: S.readOnly,
+        resolveMedia: (path) => resolveMediaUrl(path),
+        onPickMedia: guard((kind) => { triggerMediaPicker(kind === 'file' ? 'file' : 'image'); }),
+        onPasteFiles: guard((files, point) => { void insertMediaFiles(files, 'image', point); }),
+        onTouch: guard(() => { editorTouched = true; }),
         onChange: guard(handleEditorChange),
         onOutline: guard(handleEditorOutline),
         onSelection: guard(handleEditorSelection),
@@ -2006,6 +2120,8 @@ export async function render(root, ctx) {
       return false;
     }
     const doc = normalizeDoc(raw, path);
+    await preloadMedia(doc.body);
+    if (!alive || epoch !== openEpoch) return false;
     applyDoc(doc);
     hideBanner();
     return true;
@@ -3028,6 +3144,8 @@ export async function render(root, ctx) {
         || JSON.stringify(normalized.data) !== JSON.stringify(S.current.data);
       if (changed) {
         /* 外部修改（当前无未保存修改）：原位更新编辑器内容 / 元信息 / 大纲与列表，不重建编辑器 */
+        await preloadMedia(normalized.body);
+        if (!alive) return;
         applyExternalDocUpdate(normalized);
         paintSidebar();
         showBanner('检测到外部修改，已重新加载当前文档内容。', { tone: 'info', icon: 'info' });
@@ -3430,6 +3548,18 @@ export async function render(root, ctx) {
       if (files.length) void importFiles(files);
       return;
     }
+    if (target.matches('[data-docs-media-image]')) {
+      const files = Array.from(target.files || []);
+      target.value = '';
+      if (files.length) void insertMediaFiles(files, 'image');
+      return;
+    }
+    if (target.matches('[data-docs-media-file]')) {
+      const files = Array.from(target.files || []);
+      target.value = '';
+      if (files.length) void insertMediaFiles(files, 'file');
+      return;
+    }
     if (target.matches('[data-docs-block-select]')) {
       onBlockSelectChange(target);
       return;
@@ -3491,6 +3621,8 @@ export async function render(root, ctx) {
         case 'toggle-outline': toggleOutline(); break;
         case 'focus-mode': setFocusMode(!S.focusMode); break;
         case 'toggle-read': setReadOnly(!S.readOnly); break;
+        case 'insert-image': triggerMediaPicker('image'); break;
+        case 'insert-file': triggerMediaPicker('file'); break;
         default: break;
       }
       return;
@@ -3498,7 +3630,18 @@ export async function render(root, ctx) {
 
     const fmtBtn = target.closest('[data-docs-format]');
     if (fmtBtn && root.contains(fmtBtn)) {
-      runEditorInline(fmtBtn.dataset.docsFormat || '');
+      const fmtCmd = fmtBtn.dataset.docsFormat || '';
+      if (fmtCmd === 'color' || fmtCmd === 'bg') {
+        if (!S.editor || S.readOnly) return;
+        ensureEditorFocus();
+        if (typeof S.editor.openColorPicker === 'function') {
+          S.editor.openColorPicker(fmtCmd === 'bg' ? 'background-color' : 'color', fmtBtn);
+        } else {
+          toast('当前编辑器不支持文字颜色', 'info');
+        }
+        return;
+      }
+      runEditorInline(fmtCmd);
       return;
     }
 
@@ -3660,6 +3803,20 @@ export async function render(root, ctx) {
     event.preventDefault();
     dragDepth = 0;
     root.classList.remove('is-docs-dragover');
+    const targetEl = event.target instanceof Element ? event.target : null;
+    const inEditor = Boolean(targetEl && targetEl.closest('.re-editor'));
+    const isMarkdownFile = (file) => /\.(md|markdown|txt)$/i.test(String(file?.name || ''))
+      || /^text\/(markdown|plain|x-markdown)$/i.test(String(file?.type || ''));
+    const mdFiles = files.filter(isMarkdownFile);
+    const otherFiles = files.filter((file) => !isMarkdownFile(file));
+    if (inEditor && otherFiles.length) {
+      const images = otherFiles.filter((file) => /^image\/(png|jpe?g|gif|webp)$/i.test(file.type || ''));
+      const docsFiles = otherFiles.filter((file) => !images.includes(file));
+      if (images.length) void insertMediaFiles(images, 'image');
+      if (docsFiles.length) void insertMediaFiles(docsFiles, 'file');
+      if (mdFiles.length) void importFiles(mdFiles);
+      return;
+    }
     void importFiles(files);
   }
 

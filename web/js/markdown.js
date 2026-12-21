@@ -189,6 +189,34 @@ function safeUrl(url, allowImage = false) {
   return '';
 }
 
+function safeCssColor(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  if (/^#[0-9a-f]{3,8}$/i.test(raw)) return raw.toLowerCase();
+  if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i.test(raw)) {
+    return raw.toLowerCase().replace(/\s+/g, '');
+  }
+  return '';
+}
+
+function sanitizeInlineStyle(style) {
+  const out = [];
+  for (const part of String(style ?? '').split(';')) {
+    const idx = part.indexOf(':');
+    if (idx <= 0) continue;
+    const prop = part.slice(0, idx).trim().toLowerCase();
+    if (prop !== 'color' && prop !== 'background-color') continue;
+    const color = safeCssColor(part.slice(idx + 1));
+    if (color) out.push(`${prop}:${color}`);
+  }
+  return out.slice(0, 2).join(';');
+}
+
+function sanitizeSpanAttrs(attrText) {
+  const match = String(attrText ?? '').match(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+  return sanitizeInlineStyle(match ? (match[1] !== undefined ? match[1] : match[2]) : '');
+}
+
 function inline(raw, options = {}) {
   const placeholders = [];
   const stash = (html) => {
@@ -216,6 +244,20 @@ function inline(raw, options = {}) {
       const title = String(target).trim();
       const file = title.toLowerCase().endsWith('.md') ? title : `${title}.md`;
       return stash(`<a class="md-wikilink" href="#/docs?file=${encodeURIComponent(file)}">${escapeHtml(String(label || title).trim())}</a>`);
+    });
+  }
+  let spanOpen = 0;
+  text = text.replace(/<span\b([^>]*)>/gi, (match, attrText) => {
+    const style = sanitizeSpanAttrs(attrText);
+    spanOpen += 1;
+    return style ? stash(`<span style="${escapeHtml(style)}">`) : stash('<span>');
+  });
+  if (spanOpen > 0) {
+    let spanClosed = 0;
+    text = text.replace(/<\/span\s*>/gi, (match) => {
+      if (spanClosed >= spanOpen) return match;
+      spanClosed += 1;
+      return stash('</span>');
     });
   }
   text = escapeHtml(text);

@@ -27,10 +27,12 @@ export const VEHICLE_PROGRESS_DIMS = ['mechanical', 'electrical', 'algorithm', '
 const DEFAULT_FOLDER = 'docs';
 const ARCHIVE_FOLDER = 'archive';
 const DEFAULT_TEAM_NAME = 'RoboMaster 战队';
+const ATTACHMENT_DIR = 'attachments';
 
 const IDB_NAME = 'rm-vault';
-const IDB_VERSION = 1;
+const IDB_VERSION = 2;
 const LS_FILES_KEY = 'rm.vault.files.v1';
+const LS_ATTACHMENTS_KEY = 'rm.vault.attachments.v1';
 const BC_NAME = 'rm-vault';
 const WINDOW_EVENT = 'rm:vault';
 
@@ -275,6 +277,111 @@ function safeName(title, fallback = 'untitled') {
   name = name.replace(/[. ]+$/g, '').trim();
   if (!name || name === '.' || name === '..') name = fallback;
   return name;
+}
+
+const MIME_BY_EXT = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+  pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown', csv: 'text/csv',
+  json: 'application/json', zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav', step: 'application/step', stp: 'application/step',
+};
+
+function guessMimeFromName(name) {
+  const base = baseOf(text(name));
+  const dot = base.lastIndexOf('.');
+  const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
+  return MIME_BY_EXT[ext] || 'application/octet-stream';
+}
+
+function safeAttachmentName(name) {
+  const raw = text(name) || '附件';
+  const dot = raw.lastIndexOf('.');
+  const ext = dot > 0 ? raw.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) : '';
+  const stemRaw = dot > 0 ? raw.slice(0, dot) : raw;
+  const stem = safeName(stemRaw || 'file', 'file').replace(/[#?%()[\]{}&+;,]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'file';
+  return ext ? `${stem}.${ext}` : stem;
+}
+
+function attachmentDisplayName(path) {
+  const base = baseOf(path);
+  return base.replace(/^att-[a-z0-9]+-[a-z0-9]+-/i, '') || base || '附件';
+}
+
+function dataUrlByteSize(dataUrl) {
+  const raw = String(dataUrl || '');
+  const idx = raw.indexOf(',');
+  if (idx < 0) return 0;
+  const meta = raw.slice(0, idx);
+  const body = raw.slice(idx + 1);
+  if (/;base64/i.test(meta)) {
+    const padding = body.endsWith('==') ? 2 : body.endsWith('=') ? 1 : 0;
+    return Math.max(0, Math.floor(body.length * 3 / 4) - padding);
+  }
+  try { return new TextEncoder().encode(decodeURIComponent(body)).length; } catch (_) { return body.length; }
+}
+
+function bytesToBase64(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < arr.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, arr.subarray(i, i + chunk));
+  }
+  if (typeof btoa === 'function') return btoa(binary);
+  if (typeof Buffer !== 'undefined') return Buffer.from(binary, 'binary').toString('base64');
+  return '';
+}
+
+function base64ToBytes(base64) {
+  const textValue = String(base64 || '');
+  if (typeof atob === 'function') {
+    const binary = atob(textValue);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+    return out;
+  }
+  if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(textValue, 'base64'));
+  return new Uint8Array(0);
+}
+
+function dataUrlToBytes(dataUrl) {
+  const raw = String(dataUrl || '');
+  const idx = raw.indexOf(',');
+  if (idx < 0) return new Uint8Array(0);
+  const meta = raw.slice(0, idx);
+  const body = raw.slice(idx + 1);
+  if (/;base64/i.test(meta)) return base64ToBytes(body);
+  try {
+    const decoded = decodeURIComponent(body);
+    const out = new Uint8Array(decoded.length);
+    for (let i = 0; i < decoded.length; i += 1) out[i] = decoded.charCodeAt(i) & 0xff;
+    return out;
+  } catch (_) {
+    return new Uint8Array(0);
+  }
+}
+
+function bytesToDataUrl(bytes, mime = 'application/octet-stream') {
+  const type = text(mime) || 'application/octet-stream';
+  return `data:${type};base64,${bytesToBase64(bytes)}`;
+}
+
+function normalizeAttachmentRecord(path, raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = normalizePath(path || raw.path, { ensureExt: false });
+  if (!p || p !== `${ATTACHMENT_DIR}/${baseOf(p)}`) return null;
+  const dataUrl = typeof raw.dataUrl === 'string' ? raw.dataUrl : '';
+  return {
+    path: p,
+    name: text(raw.name) || attachmentDisplayName(p),
+    mime: text(raw.mime) || guessMimeFromName(p),
+    size: Number.isFinite(Number(raw.size)) ? Number(raw.size) : dataUrlByteSize(dataUrl),
+    dataUrl,
+    updatedAt: normalizeISO(raw.updatedAt) || '',
+  };
 }
 
 function uniquePathIn(cache, desiredPath) {
@@ -873,6 +980,7 @@ export function resolveVehicleProgress(vehicle, tasks = []) {
 
 export function createMemoryAdapter(seed = {}) {
   const store = new Map();
+  const attachments = new Map();
   const stamp = new Date().toISOString();
   const source = seed && typeof seed === 'object' && !Array.isArray(seed) ? seed : {};
   for (const [rawPath, rawValue] of Object.entries(source)) {
@@ -910,6 +1018,21 @@ export function createMemoryAdapter(seed = {}) {
     async remove(path) {
       const p = normalizePath(path, { ensureExt: false });
       return store.delete(p);
+    },
+    async writeAttachment(path, record) {
+      const p = normalizePath(path, { ensureExt: false });
+      const rec = normalizeAttachmentRecord(p, record);
+      if (!rec) throw new Error('附件路径无效');
+      attachments.set(p, { ...rec });
+    },
+    async readAttachment(path) {
+      const p = normalizePath(path, { ensureExt: false });
+      const rec = attachments.get(p);
+      return rec ? { ...rec } : null;
+    },
+    async removeAttachment(path) {
+      const p = normalizePath(path, { ensureExt: false });
+      return attachments.delete(p);
     },
   };
 }
@@ -949,6 +1072,9 @@ function openVaultIDB() {
       } catch (_) { /* ignore */ }
       try {
         if (!db.objectStoreNames.contains('handles')) db.createObjectStore('handles');
+      } catch (_) { /* ignore */ }
+      try {
+        if (!db.objectStoreNames.contains('attachments')) db.createObjectStore('attachments', { keyPath: 'path' });
       } catch (_) { /* ignore */ }
     };
     request.onsuccess = () => {
@@ -1017,6 +1143,24 @@ function createIdbBackend(db) {
       await idbTxDone(tx);
       return true;
     },
+    async writeAttachment(path, record) {
+      const rec = normalizeAttachmentRecord(path, record);
+      if (!rec) throw new Error('附件路径无效');
+      const tx = db.transaction('attachments', 'readwrite');
+      tx.objectStore('attachments').put(rec);
+      await idbTxDone(tx);
+    },
+    async readAttachment(path) {
+      const tx = db.transaction('attachments', 'readonly');
+      const row = await idbReq(tx.objectStore('attachments').get(path));
+      return row ? normalizeAttachmentRecord(path, row) : null;
+    },
+    async removeAttachment(path) {
+      const tx = db.transaction('attachments', 'readwrite');
+      tx.objectStore('attachments').delete(path);
+      await idbTxDone(tx);
+      return true;
+    },
   };
 }
 
@@ -1049,6 +1193,29 @@ function writeLsMap(map) {
   try {
     if (typeof localStorage === 'undefined' || localStorage === null) return false;
     localStorage.setItem(LS_FILES_KEY, JSON.stringify(map));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function readLsAttachments() {
+  try {
+    if (typeof localStorage === 'undefined' || localStorage === null) return {};
+    const raw = localStorage.getItem(LS_ATTACHMENTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed;
+  } catch (_) {
+    return {};
+  }
+}
+
+function writeLsAttachments(map) {
+  try {
+    if (typeof localStorage === 'undefined' || localStorage === null) return false;
+    localStorage.setItem(LS_ATTACHMENTS_KEY, JSON.stringify(map));
     return true;
   } catch (_) {
     return false;
@@ -1092,11 +1259,31 @@ function createLocalStorageBackend() {
       writeLsMap(map);
       return true;
     },
+    async writeAttachment(path, record) {
+      const rec = normalizeAttachmentRecord(path, record);
+      if (!rec) throw new Error('附件路径无效');
+      const map = readLsAttachments();
+      map[rec.path] = rec;
+      if (!writeLsAttachments(map)) throw new Error('浏览器本地存储写入附件失败（可能空间不足）');
+    },
+    async readAttachment(path) {
+      const map = readLsAttachments();
+      const row = map[path];
+      return row ? normalizeAttachmentRecord(path, row) : null;
+    },
+    async removeAttachment(path) {
+      const map = readLsAttachments();
+      if (!(path in map)) return false;
+      delete map[path];
+      writeLsAttachments(map);
+      return true;
+    },
   };
 }
 
 function createVolatileBackend() {
   const map = new Map();
+  const attachments = new Map();
   return {
     backend: 'memory',
     async list() {
@@ -1117,6 +1304,18 @@ function createVolatileBackend() {
     },
     async remove(path) {
       return map.delete(path);
+    },
+    async writeAttachment(path, record) {
+      const rec = normalizeAttachmentRecord(path, record);
+      if (!rec) throw new Error('附件路径无效');
+      attachments.set(rec.path, rec);
+    },
+    async readAttachment(path) {
+      const rec = attachments.get(path);
+      return rec ? { ...rec } : null;
+    },
+    async removeAttachment(path) {
+      return attachments.delete(path);
     },
   };
 }
@@ -1171,6 +1370,18 @@ function createBrowserAdapter() {
     async remove(path) {
       const b = await resolveBackend();
       return b.remove(path);
+    },
+    async writeAttachment(path, record) {
+      const b = await resolveBackend();
+      return b.writeAttachment(path, record);
+    },
+    async readAttachment(path) {
+      const b = await resolveBackend();
+      return b.readAttachment(path);
+    },
+    async removeAttachment(path) {
+      const b = await resolveBackend();
+      return b.removeAttachment(path);
     },
     storageInfo() {
       const backendName = backend && backend.backend ? backend.backend : '';
@@ -1385,6 +1596,56 @@ function createFolderAdapter(handle) {
         throw err;
       }
     },
+    async writeAttachment(path, record) {
+      await ensurePermission(true);
+      const rec = normalizeAttachmentRecord(path, record);
+      if (!rec) throw new Error('附件路径无效');
+      const parts = rec.path.split('/').filter(Boolean);
+      const fileName = parts.pop();
+      if (!fileName) throw new Error('附件文件名无效');
+      let dir = handle;
+      for (const part of parts) dir = await dir.getDirectoryHandle(part, { create: true });
+      const fh = await dir.getFileHandle(fileName, { create: true });
+      if (typeof fh.createWritable !== 'function') {
+        throw new Error('当前浏览器不支持写入本地文件夹（缺少 createWritable）');
+      }
+      const writable = await fh.createWritable();
+      try {
+        await writable.write(dataUrlToBytes(rec.dataUrl));
+        await writable.close();
+      } catch (err) {
+        try { if (typeof writable.abort === 'function') await writable.abort(); } catch (_) { /* ignore */ }
+        throw err;
+      }
+    },
+    async readAttachment(path) {
+      await ensurePermission(false);
+      const normalized = normalizePath(path, { ensureExt: false });
+      if (!normalized || normalized !== `${ATTACHMENT_DIR}/${baseOf(normalized)}`) return null;
+      const parts = normalized.split('/').filter(Boolean);
+      const fileName = parts.pop();
+      if (!fileName) return null;
+      let dir = handle;
+      try {
+        for (const part of parts) dir = await dir.getDirectoryHandle(part);
+        const fh = await dir.getFileHandle(fileName);
+        const file = await fh.getFile();
+        const mime = file.type || guessMimeFromName(fileName);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const updatedAt = normalizeISO(file.lastModified ? new Date(file.lastModified) : new Date()) || new Date().toISOString();
+        return {
+          path: normalized,
+          name: attachmentDisplayName(normalized),
+          mime,
+          size: bytes.length,
+          dataUrl: bytesToDataUrl(bytes, mime),
+          updatedAt,
+        };
+      } catch (err) {
+        if (isNotFoundError(err)) return null;
+        throw err;
+      }
+    },
   };
 }
 
@@ -1458,6 +1719,7 @@ export function createVault(adapter, options = {}) {
   let ready = false;
   let initPromise = null;
   let pendingFolderName = '';
+  const attachmentCache = new Map();
 
   function nowDate() {
     let value;
@@ -1686,6 +1948,7 @@ export function createVault(adapter, options = {}) {
       throw failed;
     }
     files = applyRecords(records, new Map(), nowString());
+    attachmentCache.clear();
     activeAdapter = folderAdapter;
     ready = true;
     pendingFolderName = '';
@@ -1702,6 +1965,7 @@ export function createVault(adapter, options = {}) {
     } catch (_) { /* ignore */ }
     const records = await browserAdapter.list();
     files = applyRecords(records, new Map(), nowString());
+    attachmentCache.clear();
     activeAdapter = browserAdapter;
     ready = true;
     pendingFolderName = '';
@@ -1719,6 +1983,7 @@ export function createVault(adapter, options = {}) {
     const wasReady = ready;
     await ensureReady();
     if (wasReady) await loadFromAdapter();
+    attachmentCache.clear();
     emit(reason, { broadcast });
     return listFiles();
   }
@@ -2011,6 +2276,50 @@ export function createVault(adapter, options = {}) {
     const parsed = safeParseMarkdown(entry.content);
     const data = normalizeDocData(parsed.data, entry.path);
     return { path: entry.path, data, body: parsed.body, rev: entry.rev, updatedAt: entry.updatedAt };
+  }
+
+  async function saveAttachment(input = {}) {
+    await ensureReady();
+    const o = input && typeof input === 'object' ? input : {};
+    const dataUrl = typeof o.dataUrl === 'string' ? o.dataUrl : '';
+    const match = /^data:([^;,]*)(;base64)?,/i.exec(dataUrl);
+    if (!match) throw new Error('附件数据无效');
+    const rawName = text(o.name) || '附件';
+    const mime = (text(o.mime) || match[1] || guessMimeFromName(rawName))
+      .replace(/[^\w.+\-/]/g, '') || 'application/octet-stream';
+    const fileName = safeAttachmentName(rawName);
+    const rand = Math.random().toString(36).slice(2, 8);
+    const desired = `${ATTACHMENT_DIR}/att-${Date.now().toString(36)}-${rand}-${fileName}`;
+    const path = normalizePath(desired, { ensureExt: false });
+    if (!path) throw new Error('附件路径无效');
+    const record = {
+      path,
+      name: rawName,
+      mime,
+      size: Number(o.size) > 0 ? Math.floor(Number(o.size)) : dataUrlByteSize(dataUrl),
+      dataUrl,
+      updatedAt: nowString(),
+    };
+    if (!activeAdapter || typeof activeAdapter.writeAttachment !== 'function') {
+      throw new Error('当前存储不支持附件');
+    }
+    await activeAdapter.writeAttachment(path, record);
+    attachmentCache.set(path, record);
+    return { ...record };
+  }
+
+  async function getAttachment(path) {
+    await ensureReady();
+    const p = normalizePath(path, { ensureExt: false });
+    if (!p || p !== `${ATTACHMENT_DIR}/${baseOf(p)}`) return null;
+    if (attachmentCache.has(p)) return { ...attachmentCache.get(p) };
+    if (!activeAdapter || typeof activeAdapter.readAttachment !== 'function') return null;
+    const rec = await activeAdapter.readAttachment(p);
+    if (!rec) return null;
+    const out = normalizeAttachmentRecord(p, rec);
+    if (!out) return null;
+    if (out.dataUrl) attachmentCache.set(p, out);
+    return { ...out };
   }
 
   async function createDoc(input = {}) {
@@ -2841,6 +3150,8 @@ export function createVault(adapter, options = {}) {
     createDoc,
     saveDoc,
     deleteDoc,
+    saveAttachment,
+    getAttachment,
     listTasks,
     getTask,
     createTask,
@@ -2994,6 +3305,14 @@ export async function saveDoc(path, doc, opts = {}) {
 
 export async function deleteDoc(path) {
   return vault.deleteDoc(path);
+}
+
+export async function saveAttachment(input) {
+  return vault.saveAttachment(input);
+}
+
+export async function getAttachment(path) {
+  return vault.getAttachment(path);
 }
 
 export function listTasks(filter = {}) {

@@ -1662,3 +1662,34 @@ test('13. createFile、refresh 重读适配器外部修改、默认单例与便�
   assert.equal(listVehicles().length, 0);
   assert.equal(getTeam().teamName, 'RoboMaster 战队');
 });
+
+test('14. 附件：saveAttachment / getAttachment 持久化、路径安全、校验与文档列表隔离', async () => {
+  const { vault, adapter } = await makeVault();
+  const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=';
+  const saved = await vault.saveAttachment({ name: '测试 图片 #1?.PNG', mime: 'image/png', dataUrl });
+  assert.ok(saved.path.startsWith('attachments/att-'));
+  assert.ok(saved.path.endsWith('.png'));
+  assert.equal(saved.name, '测试 图片 #1?.PNG');
+  assert.equal(saved.mime, 'image/png');
+  assert.ok(saved.size > 0);
+  const fileName = saved.path.split('/').pop();
+  assert.ok(!/[#?%()[\]{}&+;, ]/.test(fileName), '附件文件名应去除 URL/路径敏感字符');
+  const got = await vault.getAttachment(saved.path);
+  assert.equal(got.dataUrl, dataUrl);
+  assert.equal(got.name, saved.name);
+  const gotDot = await vault.getAttachment('./' + saved.path);
+  assert.equal(gotDot.path, saved.path);
+  // 附件不进入文档列表 / 不干扰 docs，refresh 后仍可读取
+  assert.equal(vault.listDocs().length, 0);
+  await vault.refresh();
+  const gotAfterRefresh = await vault.getAttachment(saved.path);
+  assert.equal(gotAfterRefresh.dataUrl, dataUrl);
+  // 不存在或非 attachments 路径返回 null
+  assert.equal(await vault.getAttachment('docs/foo.md'), null);
+  assert.equal(await vault.getAttachment('attachments/missing.png'), null);
+  // 非法 dataURL 抛错
+  await assert.rejects(() => vault.saveAttachment({ name: 'bad.txt', dataUrl: 'not-a-data-url' }), /附件数据无效/);
+  // 适配器支持二进制读取接口形状
+  assert.equal(typeof adapter.writeAttachment, 'function');
+  assert.equal(typeof adapter.readAttachment, 'function');
+});

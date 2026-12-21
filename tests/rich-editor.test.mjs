@@ -752,3 +752,45 @@ test('16. moveBlock 块排序纯函数：前后移动、钳制、不可变与非
   const moved = moveBlock(blocks, 'd', 1);
   assert.equal(blocksToMarkdown(moved), '甲\n\n丁\n\n乙\n\n丙\n');
 });
+
+test('17. 颜色/高亮 span、图片与附件 Markdown 安全往返', () => {
+  const colored = inlineMarkdownToHtml('这是<span style="color:#f54a45">**重点**</span>文字');
+  assert.equal(colored, '这是<span style="color:#f54a45"><strong>重点</strong></span>文字');
+  assert.equal(inlineHtmlToMarkdown(colored), '这是<span style="color:#f54a45">**重点**</span>文字');
+  assert.equal(inlineMarkdownToHtml(inlineHtmlToMarkdown(colored)), colored);
+  // 多重样式与块级 Markdown 往返
+  const colorMd = '前<span style="color:rgb(51,112,255)"><span style="background-color:rgba(255,214,10,0.28)">彩色</span></span>后\n';
+  const colorBlocks = markdownToBlocks(colorMd);
+  assert.equal(colorBlocks.length, 1);
+  assert.equal(colorBlocks[0].html, '前<span style="color:rgb(51,112,255)"><span style="background-color:rgba(255,214,10,0.28)">彩色</span></span>后');
+  assert.equal(blocksToMarkdown(colorBlocks), colorMd);
+
+  // 不安全样式/属性被剔除，只保留白名单颜色
+  const badStyle = inlineMarkdownToHtml('<span style="color:expression(alert(1));background-color:#ff0" onclick="x()">危险</span>');
+  assert.ok(!badStyle.includes('expression'));
+  assert.ok(!badStyle.includes('onclick'));
+  assert.ok(badStyle.includes('<span style="background-color:#ff0">危险</span>'));
+  const badOnly = inlineMarkdownToHtml('<span style="color:url(javascript:alert(1))">纯文本</span>');
+  assert.equal(badOnly, '纯文本');
+  assert.ok(!inlineHtmlToMarkdown('<span style="color:#f54a45" onmouseover="x()">x</span>').includes('onmouseover'));
+
+  // 图片与附件链接
+  const imgMd = '![示意](attachments/att-abc-图.png)';
+  const imgHtml = inlineMarkdownToHtml(imgMd);
+  assert.equal(imgHtml, '<img src="attachments/att-abc-图.png" alt="示意" loading="lazy">');
+  assert.equal(inlineHtmlToMarkdown(imgHtml), imgMd);
+  const attachMd = '[说明.txt](attachments/att-xyz-说明.txt)';
+  const attachHtml = inlineMarkdownToHtml(attachMd);
+  assert.equal(attachHtml, '<a href="attachments/att-xyz-说明.txt">说明.txt</a>');
+  assert.equal(inlineHtmlToMarkdown(attachHtml), attachMd);
+  const mixed = markdownToBlocks(`段落 ${imgMd} 结尾\n\n${attachMd}\n`);
+  assert.ok(mixed[0].html.includes('<img src="attachments/att-abc-图.png"'));
+  assert.equal(blocksToMarkdown(mixed), `段落 ${imgMd} 结尾\n\n${attachMd}\n`);
+
+  // data 图片仍被拒绝（不允许内联 data: 持久化）
+  const dataImg = inlineMarkdownToHtml('![图](data:image/png;base64,AAAA)');
+  assert.ok(!dataImg.includes('<img'));
+  assert.ok(!dataImg.includes('data:'));
+  // 空 alt 图片允许
+  assert.equal(inlineMarkdownToHtml('![](attachments/a.png)'), '<img src="attachments/a.png" alt="" loading="lazy">');
+});

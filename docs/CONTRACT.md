@@ -27,7 +27,7 @@
 
 `settings` `vehicles` `tasks` `members` `budgets` `transactions` `reimbursements` `projects` `manufacturers` `sponsors` `printJobs` `printers`
 
-> V2 三支柱（`#/display`、`#/tasks`、`#/docs`）使用浏览器 Markdown Vault（IndexedDB / localStorage / File System Access 本地文件夹），与上述 SQLite 同步集合相互独立，不参与同步与 `/api/export`；认证相关的 `users` / `sessions` 表同样只存本地 SQLite。详见 `docs/V2-PROPOSAL.md`。
+> V2 三支柱（`#/display`、`#/tasks`、`#/docs`）使用浏览器 Markdown Vault（IndexedDB / localStorage / File System Access 本地文件夹），与上述 SQLite 同步集合相互独立，不参与同步与 `/api/export`；认证相关的 `users` / `sessions` 表同样只存本地 SQLite。文档图片与文件附件通过 Vault 的 `attachments/` 存储（IndexedDB 单独 `attachments` object store / localStorage `rm.vault.attachments.v1` / 本地文件夹 `attachments/`），Markdown 中以相对路径引用，不进入 SQLite 同步集合与文档列表。详见 `docs/V2-PROPOSAL.md`。
 
 ### 3.1 settings（仅一条 `id: "team"`，可同步）
 
@@ -480,4 +480,5 @@ RM_TZ=Asia/Shanghai
   - 用户认证与角色权限（setup/login/logout、会话 Cookie、角色写权限、密码哈希、锁定、个人配置）。
   - AI 分析接口（manifest/snapshot/ETag/304、report/query、apply 条件写与 409 冲突）。
   - V2 纯前端模块：Markdown frontmatter/安全渲染、Vault（冲突副本/导入导出/seed）、WYSIWYG 块编辑器（Markdown ↔ 块模型）、表格导入解析、STEP 曲线采样、图表与布局。
+  - 编辑器增强：颜色/高亮 span 白名单与往返、图片/附件 Markdown 语法安全过滤、Vault 附件保存/读取/刷新持久化、右键菜单与快捷键/选区交互（Chrome CDP 冒烟）。
 - 测试不得访问真实网络/真实打印机，不得读取真实 `config.json`；使用临时目录与合成数据。
