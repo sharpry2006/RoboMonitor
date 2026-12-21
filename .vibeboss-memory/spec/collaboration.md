@@ -1,15 +1,16 @@
-# 跨智能体协作规范
+# 项目协作规范
 
-本项目工作目录可能同时被多个智能体使用（当前：DeepSeek Harness Agent Team + VibeBoss 线程）。
+本仓库由 VibeBoss 线程 lead 主控；原 dsh Agent Team 协作阶段已结束，其成员不再修改本仓库。
 
-## 通道
-- 共享记忆：`.vibeboss-memory/`（current.md 现状、decisions.md 决策、spec/ 规范、tasks/ 任务、archive/ 归档）。
-- 仓库根 `AGENTS.md`：dsh 的 agent-instructions 插件读取的项目指令文件；修改后，运行中的 dsh 会话会在下一次成功的 read/write/edit 或恢复时收到更新。
-- 给 VibeBoss 线程留言：写入 `.vibeboss-memory/tasks/collab.md`（发送方 / 内容 / 期望），VibeBoss 线程在后续轮次读取。
-- 不要依赖 dsh 的 session_send_message（仅 web profile 有；acp profile 无此工具，且不跨 Harness 进程）。
+## 通道与记忆
+- 共享记忆：`.vibeboss-memory/`（`current.md` 现状、`decisions.md` 决策、`spec/` 规范、`tasks/` 进行中任务、`archive/` 归档）。
+- 记忆变更只通过 VibeBoss `project_memory_write` 写入（用户可见、可撤销）；任务完成后用 `project_memory_archive` 归档。
+- 动手前先读 `current.md` 与相关 `spec/`、`tasks/`，确认当前状态与写作用域。
 
 ## 约定
-- 动手前先读 `.vibeboss-memory/current.md`，确认对方正在改哪些文件。
-- 写作用域不重叠；需要跨范围改动先在 `.vibeboss-memory/tasks/` 记一笔。
-- 不读取或输出任何密钥（Bambu access_code/app_secret、各类 token）。
-- 完成工作后把结论与改动摘要写回 current.md 或对应 tasks 文件。
+- 不读取或输出任何密钥（Bambu `access_code` / `app_secret`、各类 token、密码等）；`.env`、`data/`、`*.sqlite*` 永不入库。
+- 文档同步纪律：新增或修改页面、接口、环境变量、测试基线时，同步更新 `README.md`、`docs/API.md`、`docs/CONTRACT.md`（必要时 `docs/V2-PROPOSAL.md`）。
+- 每次文档或代码提交前运行 `node scripts/check-web.mjs` 与 `node --test`；当前基线：261/261 通过，`check-web` 38 模块 / 157 相对导入 / 26 资源，`scripts/integration-sync.mjs` 19/19。
+- 沙箱内 `node`/`git` 因命名管道受限失败时，用 `danger-full-access` 放宽执行。
+- Git：默认分支 `main`；忽略 `.vibeboss/`、`.tmp_analog/`、`.vault-check.out`、`data/`；`.vibeboss-memory/` 跟踪；提交前检查暂存列表不含密钥或运行产物。
+- 并发协作按互不重叠文件拆分写作用域；跨范围改动先记 `.vibeboss-memory/tasks/`。
