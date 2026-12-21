@@ -847,6 +847,21 @@ export function removeTableColumn(block, index) {
   return { ...block, type: 'table', rows, align };
 }
 
+/* 块排序纯函数：把 blockId 移动到结果数组中的 toIndex（越界钳制）；返回新数组，不修改入参。 */
+export function moveBlock(blocks, blockId, toIndex) {
+  if (!Array.isArray(blocks)) return [];
+  const from = blocks.findIndex((block) => block && block.id === blockId);
+  if (from < 0) return blocks.slice();
+  const n = Number(toIndex);
+  if (!Number.isFinite(n)) return blocks.slice();
+  const target = Math.max(0, Math.min(Math.trunc(n), blocks.length - 1));
+  if (target === from) return blocks.slice();
+  const next = blocks.slice();
+  const [moved] = next.splice(from, 1);
+  next.splice(target, 0, moved);
+  return next;
+}
+
 export function makeBlock(type, patch = {}) {
   const t = normalizeBlockType(type);
   const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {};
@@ -1424,6 +1439,8 @@ export function createRichEditor(options = {}) {
   let composing = false;
   let lastActiveBlockId = null;
   const tableFocus = new Map();
+  let dragState = null;
+  let dragDropHint = null;
   let changeTimer = 0;
   let selectionTimer = 0;
   let outlineSig = '';
@@ -1562,6 +1579,15 @@ export function createRichEditor(options = {}) {
     el.className = `re-block ${blockTypeClass(block.type)}`;
     el.dataset.type = block.type;
     el.dataset.blockId = block.id;
+    const dragHandle = rootDoc.createElement('button');
+    dragHandle.type = 'button';
+    dragHandle.className = 're-block-drag';
+    dragHandle.setAttribute('contenteditable', 'false');
+    dragHandle.setAttribute('draggable', 'true');
+    dragHandle.setAttribute('aria-label', '拖动排序');
+    dragHandle.title = '拖动排序';
+    dragHandle.textContent = '⋮⋮';
+    el.appendChild(dragHandle);
 
     if (block.type === 'code') {
       if (block.lang) el.dataset.lang = block.lang;
@@ -3450,8 +3476,116 @@ export function createRichEditor(options = {}) {
     insertClipboardText(text);
   }
 
+  function clearDropIndicator() {
+    if (!dragDropHint) return;
+    const el = elements.get(dragDropHint.blockId);
+    if (el) el.classList.remove('is-drop-before', 'is-drop-after');
+    dragDropHint = null;
+  }
+
+  function clearDragState() {
+    if (dragState) {
+      const el = elements.get(dragState.blockId);
+      if (el) el.classList.remove('is-dragging');
+    }
+    dragState = null;
+    clearDropIndicator();
+  }
+
+  function handleDragStart(event) {
+    if (destroyed || readOnly) {
+      event.preventDefault();
+      return;
+    }
+    const targetEl = elementFromNode(event.target);
+    const handle = targetEl ? targetEl.closest('.re-block-drag') : null;
+    if (!handle || !editorEl.contains(handle)) return;
+    const blockEl = handle.closest('.re-block');
+    const blockId = blockEl ? blockEl.dataset.blockId : '';
+    if (!blockId || !getBlock(blockId)) return;
+    clearDragState();
+    dragState = { blockId };
+    blockEl.classList.add('is-dragging');
+    if (event.dataTransfer) {
+      try {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', '');
+        event.dataTransfer.setData('application/x-rm-block', blockId);
+      } catch (_) { /* 忽略 */ }
+    }
+  }
+
+  function handleDragOver(event) {
+    if (destroyed || readOnly || !dragState) return;
+    const targetEl = elementFromNode(event.target);
+    const targetBlock = targetEl ? targetEl.closest('.re-block') : null;
+    if (!targetBlock || !blocksEl.contains(targetBlock)) {
+      clearDropIndicator();
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+      try { event.dataTransfer.dropEffect = 'move'; } catch (_) { /* 忽略 */ }
+    }
+    const targetId = targetBlock.dataset.blockId || '';
+    if (!targetId) return;
+    const rect = targetBlock.getBoundingClientRect();
+    const after = event.clientY > rect.top + rect.height / 2;
+    if (dragDropHint && dragDropHint.blockId === targetId && dragDropHint.after === after) return;
+    clearDropIndicator();
+    dragDropHint = { blockId: targetId, after };
+    targetBlock.classList.add(after ? 'is-drop-after' : 'is-drop-before');
+  }
+
+  function finishBlockDrag(blockId, targetId, after) {
+    const from = getBlockIndex(blockId);
+    const targetIdx = getBlockIndex(targetId);
+    if (from < 0 || targetIdx < 0) return false;
+    const slot = targetIdx + (after ? 1 : 0);
+    if (slot === from || slot === from + 1) return false;
+    const finalIndex = slot > from ? slot - 1 : slot;
+    const moved = moveBlock(blocks, blockId, finalIndex);
+    const nextBlocks = ensureTrailingEditable(moved);
+    blocks = nextBlocks;
+    syncDom(blocks);
+    lastActiveBlockId = blockId;
+    emitOutline(false);
+    scheduleChange();
+    emitSelection(true);
+    return true;
+  }
+
+  function resolveDropTarget(event) {
+    let targetId = dragDropHint ? dragDropHint.blockId : '';
+    let after = dragDropHint ? dragDropHint.after : false;
+    if (!targetId) {
+      const targetEl = elementFromNode(event.target);
+      const targetBlock = targetEl ? targetEl.closest('.re-block') : null;
+      if (targetBlock && blocksEl.contains(targetBlock)) {
+        targetId = targetBlock.dataset.blockId || '';
+        const rect = targetBlock.getBoundingClientRect();
+        after = event.clientY > rect.top + rect.height / 2;
+      }
+    }
+    return { targetId, after };
+  }
+
+  function handleDragEnd() {
+    if (destroyed) return;
+    clearDragState();
+  }
+
   function handleDrop(event) {
     if (destroyed) return;
+    if (dragState) {
+      event.preventDefault();
+      if (readOnly) { clearDragState(); return; }
+      const draggedId = dragState.blockId;
+      const { targetId, after } = resolveDropTarget(event);
+      clearDragState();
+      if (draggedId && targetId) finishBlockDrag(draggedId, targetId, after);
+      return;
+    }
     const dropTarget = event.target;
     if (!dropTarget || !dropTarget.closest || !dropTarget.closest('.re-block')) return;
     event.preventDefault();
@@ -4050,7 +4184,10 @@ export function createRichEditor(options = {}) {
   addListener(editorEl, 'keydown', handleKeyDown);
   addListener(editorEl, 'input', handleInput);
   addListener(editorEl, 'paste', handlePaste);
+  addListener(editorEl, 'dragstart', handleDragStart);
+  addListener(editorEl, 'dragover', handleDragOver);
   addListener(editorEl, 'drop', handleDrop);
+  addListener(editorEl, 'dragend', handleDragEnd);
   addListener(editorEl, 'compositionstart', (event) => {
     const target = event.target;
     if (target && target.closest && target.closest('.re-block')) composing = true;

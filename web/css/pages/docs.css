@@ -3313,6 +3313,7 @@
   flex-direction: column;
   gap: 1px;
   min-width: 0;
+  padding-left: 24px;
 }
 
 .re-block {
@@ -3329,6 +3330,86 @@
 
 .re-block:hover {
   background: var(--surface-3);
+}
+
+.re-block-drag {
+  position: absolute;
+  left: -22px;
+  top: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: -1px;
+  cursor: grab;
+  opacity: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease), color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.re-block:hover > .re-block-drag,
+.re-block:focus-within > .re-block-drag,
+.re-block-drag:focus-visible {
+  opacity: 1;
+}
+
+.re-block-drag:hover {
+  background: var(--surface-4);
+  border-color: var(--stroke);
+  color: var(--text);
+}
+
+.re-block-drag:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.re-block-drag:active {
+  cursor: grabbing;
+}
+
+.re-editor.is-readonly .re-block-drag {
+  display: none;
+}
+
+.re-block.is-dragging {
+  opacity: 0.45;
+}
+
+.re-block.is-drop-before::before,
+.re-block.is-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.re-block.is-drop-before::before {
+  top: -3px;
+}
+
+.re-block.is-drop-after::after {
+  bottom: -3px;
+}
+
+@media (hover: none) {
+  .re-block-drag {
+    opacity: 0.55;
+  }
 }
 
 .re-block.is-outline-target {

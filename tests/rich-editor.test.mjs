@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {
   BLOCK_META, BLOCK_TYPES, blocksToMarkdown, createRichEditor, indentBlock, inlineHtmlToMarkdown,
   inlineMarkdownToHtml, insertTableColumn, insertTableRow, makeBlock, markdownToBlocks,
-  mergeBlockIntoPrevious, mountRichEditor, normalizeBlocks, removeTableColumn, removeTableRow,
-  splitBlockAt,
+  mergeBlockIntoPrevious, moveBlock, mountRichEditor, normalizeBlocks, removeTableColumn,
+  removeTableRow, splitBlockAt,
 } from '../web/js/rich-editor.js';
 import { renderMarkdown } from '../web/js/markdown.js';
 
@@ -722,4 +722,33 @@ test('15. 表格行列增删纯函数：不可变、对齐保留、边界与还�
   const parsed = markdownToBlocks(md);
   assert.deepEqual(parsed[0].rows, colAt1.rows);
   assert.deepEqual(parsed[0].align, colAt1.align);
+});
+
+test('16. moveBlock 块排序纯函数：前后移动、钳制、不可变与非法输入', () => {
+  const blocks = [
+    makeBlock('paragraph', { id: 'a', html: '甲' }),
+    makeBlock('paragraph', { id: 'b', html: '乙' }),
+    makeBlock('paragraph', { id: 'c', html: '丙' }),
+    makeBlock('paragraph', { id: 'd', html: '丁' }),
+  ];
+  const before = JSON.stringify(blocks);
+  assert.deepEqual(moveBlock(blocks, 'a', 3).map((b) => b.id), ['b', 'c', 'd', 'a']);
+  assert.deepEqual(moveBlock(blocks, 'd', 0).map((b) => b.id), ['d', 'a', 'b', 'c']);
+  assert.deepEqual(moveBlock(blocks, 'b', 2).map((b) => b.id), ['a', 'c', 'b', 'd']);
+  assert.deepEqual(moveBlock(blocks, 'c', 1).map((b) => b.id), ['a', 'c', 'b', 'd']);
+  // 越界钳制到首尾；越界位置可安全移动
+  assert.deepEqual(moveBlock(blocks, 'b', -9).map((b) => b.id), ['b', 'a', 'c', 'd']);
+  assert.deepEqual(moveBlock(blocks, 'b', 999).map((b) => b.id), ['a', 'c', 'd', 'b']);
+  // 原地 / 未知 id / 非法入参返回等值新数组，不修改原数组
+  const same = moveBlock(blocks, 'b', 1);
+  assert.notEqual(same, blocks);
+  assert.deepEqual(same.map((b) => b.id), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(moveBlock(blocks, 'missing', 0).map((b) => b.id), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(moveBlock(blocks, 'b', 'bad').map((b) => b.id), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(moveBlock(null, 'a', 0), []);
+  assert.deepEqual(moveBlock('bad', 'a', 0), []);
+  assert.equal(JSON.stringify(blocks), before);
+  // 与 Markdown 序列化兼容：移动后顺序体现在输出中
+  const moved = moveBlock(blocks, 'd', 1);
+  assert.equal(blocksToMarkdown(moved), '甲\n\n丁\n\n乙\n\n丙\n');
 });
