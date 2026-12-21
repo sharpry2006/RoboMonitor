@@ -35,3 +35,8 @@
 - **纯函数与测试**：`web/js/rich-editor.js` 导出 `insertTableRow/removeTableRow/insertTableColumn/removeTableColumn`：返回新 table block、不修改入参，保持矩形与列对齐，最少 1 行 1 列、最多 32 列，非法操作返回 null；`tests/rich-editor.test.mjs` 新增第 15 项，全量 262/262 通过。
 - **表格工具条**：表格块 DOM 改为 `.re-table-wrap > .re-table-tools + .re-table-scroll > table`；工具条按钮 `data-table-action`（add-row/add-col/del-row/del-col）以当前单元格为基准（下方插行/右侧插列/删除当前行列）；`mousedown` preventDefault 保留单元格选区，操作后重建表格并聚焦目标单元格；只读隐藏工具条并拒绝操作；`docs.css` 新增 `.re-table-tool*` 样式。
 - **验证**：无头 Chrome CDP 实测通过（＋行/＋列/－行/－列、Markdown 对齐保留、焦点落位、onChange、只读不改变内容、无控制台错误）；提交 `fc44bf7`。
+
+## 2026-12-21 · P1 编辑器增强：块拖拽排序
+- **纯函数与测试**：`web/js/rich-editor.js` 导出 `moveBlock(blocks, blockId, toIndex)`：返回新数组、越界钳制到首尾、未知 id / 非法入参安全返回等值副本、不修改入参；`tests/rich-editor.test.mjs` 新增第 16 项，全量 263/263 通过。
+- **拖拽交互**：每个 `.re-block` 左侧渲染 `.re-block-drag` 手柄（draggable、`⋮⋮`、只读隐藏）；dragstart/dragover/drop/dragend 处理跨块移动，`.is-dragging` 与 `.is-drop-before/after` 提供状态与指示线，drop 后调用 `moveBlock` + `ensureTrailingEditable` 维护末尾可编辑段落并触发 onChange/emitOutline；`docs.css` 为 `.re-blocks` 左侧留 24px 并新增手柄、指示线样式。
+- **验证**：无头 Chrome CDP 实测通过（A 拖到 C 之后、表格拖到 B 之前、自拖无变化、只读隐藏且不可拖、无控制台错误）；提交 `0082dcc`。
