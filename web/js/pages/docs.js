@@ -29,7 +29,7 @@ const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 const MERGE_EXPORT_THRESHOLD = 15;
 const EXPORT_INTERVAL_MS = 150;
 const MAX_VISIBLE_TAGS = 12;
-const AUTOSAVE_MS = 1200;
+const AUTOSAVE_MS = 600;
 const EDITOR_PLACEHOLDER = '输入正文，或按 / 插入标题、列表、待办、表格…';
 
 const STATUS_MAP = {
@@ -518,10 +518,12 @@ export async function render(root, ctx) {
   let autosaveTimer = 0;
   let formatTimer = 0;
   let outlineHitTimer = 0;
+  let outlineSpyTimer = 0;
   let editorEpoch = 0;
   let editorTouched = false;
   let lastEditorFocusEl = null;
   let savePromise = null;
+  let openEpoch = 0;
   let composing = false;
   let filterSeq = 0;
   let syncBusy = false;
@@ -561,23 +563,60 @@ export async function render(root, ctx) {
     try { await refreshVault(); return true; } catch (_) { return false; }
   }
 
-  async function guardUnsaved() {
-    if (!S.current) return true;
+  function fallbackDocTitle() {
+    const heading = (S.outlineHeadings || []).find((item) => item && String(item.text || '').trim());
+    const bodyLine = String(S.draft?.body || '').split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line && !/^(#|>|`{3}|-{3}|\|)/.test(line));
+    const raw = String((heading && heading.text) || bodyLine || '未命名文档')
+      .replace(/^#+\s*/, '')
+      .replace(/[\\/:*?"<>|]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return (raw || '未命名文档').slice(0, 80);
+  }
+
+  function ensureDraftTitle() {
+    if (!S.current || !S.draft) return '';
+    const current = String(S.draft.title || '').trim();
+    if (current) return current;
+    const fallback = fallbackDocTitle();
+    S.draft.title = fallback;
+    syncFieldValue('title', fallback);
+    paintMetaRow();
+    return fallback;
+  }
+
+  /* 无缝自动保存：切换文档 / 离开页面 / 切换存储前调用。
+     等待进行中的保存、补存最新编辑，不弹「放弃未保存」确认框；
+     保存失败或发生冲突时返回 { ok:false } 并保持当前文档。 */
+  async function flushPendingSave() {
+    if (!alive) return { ok: true };
+    if (!S.current || !S.draft) return { ok: true };
     syncDraftBodyFromEditor();
-    if (!isDirty()) return true;
-    if (S.saving) { toast('正在保存，请稍候…', 'info'); return false; }
-    pageModalOpen = true;
-    const ok = await confirmDialog({
-      title: '放弃未保存的修改？',
-      subtitle: S.current.path,
-      message: `「${S.draft.title || '未命名文档'}」有未保存的修改，继续操作将放弃这些修改。`,
-      confirmText: '放弃修改',
-      cancelText: '继续编辑',
-      iconName: 'alert',
-      danger: true,
-    });
-    pageModalOpen = false;
-    return ok;
+    if (S.saving) await waitForSaving();
+    if (!alive) return { ok: false, error: '页面已关闭' };
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (!alive) return { ok: false, error: '页面已关闭' };
+      if (!S.current || !S.draft) return { ok: true };
+      if (S.saving) await waitForSaving();
+      if (!alive) return { ok: false, error: '页面已关闭' };
+      syncDraftBodyFromEditor();
+      if (!isDirty()) return { ok: true };
+      window.clearTimeout(autosaveTimer);
+      autosaveTimer = 0;
+      ensureDraftTitle();
+      const res = await saveCurrent({ auto: true, flush: true });
+      if (!alive) return { ok: false, error: '页面已关闭' };
+      if (!res || !res.ok) {
+        if (res && res.conflict) return { ok: false, conflict: true };
+        if (res && res.pending) continue;
+        return { ok: false, error: (res && res.error) || S.saveError || '保存失败' };
+      }
+      syncDraftBodyFromEditor();
+      if (!isDirty()) return { ok: true };
+    }
+    return { ok: false, error: S.saveError || '保存未完成，请重试' };
   }
 
   /* ---------- 列表与筛选 ---------- */
@@ -933,8 +972,7 @@ export async function render(root, ctx) {
     return `<div class="docs-doc-head">
         <div class="docs-title-line">
           <input class="docs-title-input" type="text" data-docs-field="title" value="${escapeHTML(draft.title)}" placeholder="无标题文档" aria-label="文档标题" maxlength="120" autocomplete="off" spellcheck="false"${readOnlyAttr}>
-          <button type="button" class="docs-save-state docs-save-state-head" data-docs-save-state data-docs-action="save" aria-live="polite" title="保存 (Ctrl+S)">已保存</button>
-          <button type="button" class="btn primary sm docs-save-btn" data-docs-action="save" title="保存 (Ctrl+S)">${icon('save', 14)}<span>保存</span></button>
+          <button type="button" class="docs-save-state docs-save-state-head" data-docs-save-state data-docs-action="save" aria-live="polite" title="已自动保存到 Vault · 点击立即保存 (Ctrl+S)">已保存</button>
         </div>
         <div class="docs-meta-line">
           <button type="button" class="docs-status-badge neutral" data-docs-meta-status data-docs-action="cycle-status" title="点击切换状态"${disabledAttr}>草稿</button>
@@ -1004,7 +1042,6 @@ export async function render(root, ctx) {
           <span class="docs-sb-read" data-docs-readtime></span>
         </div>
         <div class="docs-sb-right">
-          <button type="button" class="docs-save-state docs-save-state-bar" data-docs-save-state data-docs-action="save" aria-live="polite" title="保存 (Ctrl+S)">已保存</button>
           <span class="docs-sb-key">Markdown</span>
           <span class="docs-sb-storage" title="${escapeHTML(storageDisplayLabel(S.storage))}">${icon(storageIcon(S.storage), 12)}<span>${escapeHTML(storageButtonText(S.storage))}</span></span>
         </div>
@@ -1465,19 +1502,19 @@ export async function render(root, ctx) {
   function currentSaveState() {
     const dirty = isDirty();
     if (S.saving || S.saveState === 'saving') {
-      return { state: 'saving', text: '保存中…', title: '正在保存…' };
+      return { state: 'saving', text: '保存中…', title: '正在自动保存到 Vault…' };
     }
     if (S.saveState === 'error') {
       return { state: 'error', text: '保存失败，点击重试', title: S.saveError || '保存失败，点击重试' };
     }
     if (dirty) {
-      return { state: 'dirty', text: '未保存', title: '有未保存的修改，将自动保存（Ctrl+S 立即保存）' };
+      return { state: 'dirty', text: '保存中…', title: '修改将自动保存（Ctrl+S 立即保存）' };
     }
     if (S.savedAt) {
       const clock = formatSavedClock(S.savedAt);
-      return { state: 'saved', text: clock ? `已保存 · ${clock}` : '已保存', title: '已保存到 Vault' };
+      return { state: 'saved', text: clock ? `已保存 · ${clock}` : '已保存', title: '已自动保存到 Vault · 点击立即保存 (Ctrl+S)' };
     }
-    return { state: 'idle', text: '已保存', title: '已保存到 Vault' };
+    return { state: 'idle', text: '已保存', title: '已自动保存到 Vault · 点击立即保存 (Ctrl+S)' };
   }
 
   function refreshSaveUI() {
@@ -1503,31 +1540,9 @@ export async function render(root, ctx) {
         el.innerHTML = `${lead}<span>${escapeHTML(info.text)}</span>`;
       }
       el.title = info.title;
-      el.setAttribute('aria-label', `${info.text}，点击保存`);
+      el.setAttribute('aria-label', `${info.text}，点击立即保存`);
       if (el.tagName === 'BUTTON') el.disabled = info.state === 'saving';
     });
-    const btn = root.querySelector('.docs-save-btn');
-    if (btn) {
-      const btnKey = `${info.state}|${isDirty() ? 'd' : 'c'}`;
-      if (info.state === 'saving') {
-        btn.disabled = true;
-        btn.classList.add('is-loading');
-        btn.classList.remove('has-changes');
-        if (btn.dataset.saveRender !== btnKey) {
-          btn.dataset.saveRender = btnKey;
-          btn.innerHTML = `${icon('refresh', 15)}<span>保存中…</span>`;
-        }
-      } else {
-        btn.disabled = false;
-        btn.classList.remove('is-loading');
-        btn.classList.toggle('has-changes', isDirty());
-        if (btn.dataset.saveRender !== btnKey) {
-          btn.dataset.saveRender = btnKey;
-          btn.innerHTML = `${icon('save', 15)}<span>${isDirty() ? '保存修改' : '保存'}</span>`;
-        }
-      }
-      btn.title = isDirty() ? '有未保存的修改 · Ctrl+S 保存' : '保存 (Ctrl+S)';
-    }
     const pill = root.querySelector('[data-docs-dirty]');
     if (pill) pill.hidden = info.state !== 'dirty' && info.state !== 'error';
   }
@@ -1813,25 +1828,43 @@ export async function render(root, ctx) {
   function detectActiveHeadingIndex() {
     const rootEl = getEditorRootEl();
     if (!rootEl || !S.outlineHeadings.length) return -1;
-    const hit = getSelectionInsideEditor();
-    if (!hit) return S.activeOutlineIdx;
-    const anchor = hit.sel.anchorNode;
-    const el = anchor.nodeType === 1 ? anchor : anchor.parentElement;
-    const block = el?.closest?.('.re-block');
-    if (!block) return S.activeOutlineIdx;
     const headingEls = getEditorHeadingElements();
-    const direct = headingEls.indexOf(block);
-    if (direct >= 0) return direct < S.outlineHeadings.length ? direct : -1;
-    const allBlocks = Array.from(rootEl.querySelectorAll('.re-block'));
-    const blockIdx = allBlocks.indexOf(block);
-    if (blockIdx < 0) return S.activeOutlineIdx;
-    let active = -1;
-    for (let i = 0; i < headingEls.length; i += 1) {
-      const hIdx = allBlocks.indexOf(headingEls[i]);
-      if (hIdx >= 0 && hIdx <= blockIdx) active = i;
-      else if (hIdx > blockIdx) break;
+    if (!headingEls.length) return S.activeOutlineIdx;
+    const scroller = document.getElementById('content') || document.querySelector('.content');
+    const topBase = scroller ? scroller.getBoundingClientRect().top : 0;
+    const viewH = (scroller && scroller.clientHeight) || window.innerHeight || 800;
+    const threshold = topBase + Math.min(260, Math.max(120, viewH * 0.32));
+    if (scroller && scroller.scrollHeight > scroller.clientHeight
+      && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 12) {
+      const lastIdx = Math.min(headingEls.length, S.outlineHeadings.length) - 1;
+      return lastIdx >= 0 ? lastIdx : -1;
     }
-    return active < S.outlineHeadings.length ? active : -1;
+    let active = -1;
+    let firstVisible = -1;
+    for (let i = 0; i < headingEls.length; i += 1) {
+      const rect = headingEls[i].getBoundingClientRect();
+      if (rect.top <= threshold + 8) active = i;
+      else if (firstVisible === -1 && rect.bottom > topBase) firstVisible = i;
+    }
+    const resolved = active >= 0 ? active : (firstVisible >= 0 ? firstVisible : -1);
+    if (resolved < 0) return S.activeOutlineIdx;
+    return resolved < S.outlineHeadings.length ? resolved : -1;
+  }
+
+  function scheduleOutlineSpy() {
+    if (!alive || outlineSpyTimer) return;
+    outlineSpyTimer = window.setTimeout(() => {
+      outlineSpyTimer = 0;
+      if (!alive || !S.current || !S.outlineOpen || !S.outlineHeadings.length) return;
+      const aside = root.querySelector('[data-docs-outline]');
+      if (!aside || aside.hidden) return;
+      updateOutlineActive();
+    }, 70);
+  }
+
+  function onAnyScroll() {
+    if (!alive) return;
+    scheduleOutlineSpy();
   }
 
   function jumpToOutline(idx) {
@@ -1946,15 +1979,19 @@ export async function render(root, ctx) {
 
   async function openDoc(path, opts = {}) {
     if (!path) return false;
+    const epoch = (openEpoch += 1);
+    if (!opts.force && S.current?.path === path) return true;
+    if (!opts.skipGuard) {
+      const flushed = await flushPendingSave();
+      if (!alive || epoch !== openEpoch) return false;
+      if (!flushed.ok) return false;
+    }
     if (S.saving) {
       await waitForSaving();
-      if (!alive) return false;
-      if (pageModalOpen) return false;
+      if (!alive || epoch !== openEpoch) return false;
     }
-    if (!opts.force && S.current?.path === path) return true;
-    if (!opts.skipGuard && !(await guardUnsaved())) return false;
     const raw = await safeGetDoc(path);
-    if (!alive) return false;
+    if (!alive || epoch !== openEpoch) return false;
     if (!raw) {
       toast('文档不存在或已被删除', 'error');
       if (S.current?.path === path) {
@@ -2040,26 +2077,21 @@ export async function render(root, ctx) {
     const auto = Boolean(opts && opts.auto);
     if (!S.current) {
       if (!auto) toast('请先选择或新建一篇文档', 'info');
-      return;
+      return { ok: false, error: '请先选择或新建一篇文档' };
     }
-    if (S.saving) return;
+    if (S.saving) return { ok: false, pending: true, error: '正在保存' };
     const payload = buildPayload();
     if (S.draft && payload.body !== String(S.draft.body ?? '')) {
       S.draft.body = payload.body;
       S.bodyCache.set(S.current.path, payload.body);
       updateStat();
     }
-    if (!payload.title) {
-      if (!auto) {
-        toast('请填写文档标题', 'warning');
-        const input = root.querySelector('[data-docs-field="title"]');
-        if (input) { input.focus(); if (typeof input.select === 'function') input.select(); }
-      }
-      if (S.saveState !== 'saving') S.saveState = isDirty() ? 'dirty' : S.saveState;
-      window.clearTimeout(autosaveTimer);
-      autosaveTimer = 0;
-      refreshDirtyUI();
-      return;
+    if (!String(payload.title || '').trim()) {
+      const fallback = fallbackDocTitle();
+      if (S.draft) S.draft.title = fallback;
+      syncFieldValue('title', fallback);
+      paintMetaRow();
+      payload.title = fallback;
     }
     const oldPath = S.current.path;
     const draftAtStart = {
@@ -2089,14 +2121,14 @@ export async function render(root, ctx) {
     await run;
     if (savePromise === run) savePromise = null;
     S.saving = false;
-    if (!alive) return;
-    if (!S.current || S.current.path !== oldPath) return;
+    if (!alive) return { ok: false, error: '页面已关闭' };
+    if (!S.current || S.current.path !== oldPath) return { ok: false, error: '文档已切换' };
     if (failure) {
       S.saveState = 'error';
       S.saveError = failure?.message || '保存失败，请重试';
       refreshDirtyUI();
       toast(S.saveError, 'error');
-      return;
+      return { ok: false, error: S.saveError, failed: true };
     }
 
     const conflict = Boolean(result?.conflict);
@@ -2120,7 +2152,7 @@ export async function render(root, ctx) {
 
     const entry = result?.entry && typeof result.entry === 'object' ? result.entry : null;
     const fresh = await safeGetDoc(savedPath);
-    if (!alive) return;
+    if (!alive) return { ok: false, error: '页面已关闭' };
     if (savedPath !== oldPath) S.bodyCache.delete(oldPath);
     S.bodyCache.set(savedPath, payload.body);
 
@@ -2152,11 +2184,11 @@ export async function render(root, ctx) {
       S.savedAt = Date.now();
       refreshDirtyUI();
       await loadAllDocs();
-      if (!alive) return;
+      if (!alive) return { ok: false, error: '页面已关闭' };
       paintSidebar();
       refreshDirtyUI();
       openConflictModal({ savedPath, originalPath: oldPath });
-      return;
+      return { ok: false, conflict: true, savedPath, originalPath: oldPath };
     }
 
     /* 正常保存：局部更新状态与列表，不重建编辑器 DOM（保留焦点 / 选区 / 滚动位置） */
@@ -2175,7 +2207,7 @@ export async function render(root, ctx) {
     updateStat();
     refreshDirtyUI();
     await loadAllDocs({ patchList: true });
-    if (!alive) return;
+    if (!alive) return { ok: false, error: '页面已关闭' };
     refreshOutlineFromEditor();
     paintOutline();
     if (isDirty()) {
@@ -2185,6 +2217,7 @@ export async function render(root, ctx) {
     refreshDirtyUI();
     if (savedPath !== oldPath) toast(`已保存并移动 / 重命名为 ${savedPath}`, 'success');
     else if (!auto) toast('已保存', 'success');
+    return { ok: true, savedPath, moved: savedPath !== oldPath, conflict: false };
   }
 
   function openConflictModal({ savedPath, originalPath }) {
@@ -2298,12 +2331,8 @@ export async function render(root, ctx) {
   /* ---------- 新建文档 ---------- */
 
   async function handleNew() {
-    if (S.saving) {
-      await waitForSaving();
-      if (!alive || S.saving) return;
-    }
-    if (!(await guardUnsaved())) return;
-    if (!alive) return;
+    const flushed = await flushPendingSave();
+    if (!alive || !flushed.ok) return;
     openCreateModal();
   }
 
@@ -2639,7 +2668,8 @@ export async function render(root, ctx) {
     if (S.importing) return;
     const files = Array.from(fileList || []);
     if (!files.length) return;
-    if (!(await guardUnsaved())) return;
+    const flushed = await flushPendingSave();
+    if (!alive || !flushed.ok) return;
     S.importing = true;
     suppressVault(800);
     const payload = [];
@@ -2714,8 +2744,8 @@ export async function render(root, ctx) {
 
   async function seedArchive() {
     if (S.seeding) return;
-    if (!(await guardUnsaved())) return;
-    if (!alive) return;
+    const flushed = await flushPendingSave();
+    if (!alive || !flushed.ok) return;
     S.seeding = true;
     suppressVault(1000);
     try {
@@ -2839,7 +2869,8 @@ export async function render(root, ctx) {
             }
             if (isDirty()) {
               close();
-              if (!(await guardUnsaved())) return;
+              const flushed = await flushPendingSave();
+              if (!alive || !flushed.ok) return;
             }
             if (!alive) return;
             btn.disabled = true;
@@ -2865,7 +2896,8 @@ export async function render(root, ctx) {
             if ((S.storage?.kind || 'browser') === 'browser') return;
             if (isDirty()) {
               close();
-              if (!(await guardUnsaved())) return;
+              const flushed = await flushPendingSave();
+              if (!alive || !flushed.ok) return;
             }
             if (!alive) return;
             btn.disabled = true;
@@ -3631,6 +3663,16 @@ export async function render(root, ctx) {
     void importFiles(files);
   }
 
+  function onVisibilityChange() {
+    if (!alive) return;
+    if (document.visibilityState === 'hidden') void flushPendingSave();
+  }
+
+  function onPageHide() {
+    if (!alive) return;
+    void flushPendingSave();
+  }
+
   /* ---------- 绑定 / 启动 / 清理 ---------- */
 
   root.addEventListener('click', onClick);
@@ -3645,10 +3687,19 @@ export async function render(root, ctx) {
   root.addEventListener('dragleave', onDragLeave);
   root.addEventListener('drop', onDrop);
   document.addEventListener('keydown', onDocKeydown);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('pagehide', onPageHide);
+  const scrollHost = document.getElementById('content') || document.querySelector('.content');
+  if (scrollHost) scrollHost.addEventListener('scroll', onAnyScroll, { passive: true });
+  window.addEventListener('scroll', onAnyScroll, true);
 
   await boot();
 
-  return () => {
+  return async () => {
+    if (alive) {
+      try { await flushPendingSave(); } catch (_) { /* 忽略 */ }
+    }
+    if (!alive) return;
     alive = false;
     root.removeEventListener('click', onClick);
     root.removeEventListener('input', onInput);
@@ -3662,6 +3713,11 @@ export async function render(root, ctx) {
     root.removeEventListener('dragleave', onDragLeave);
     root.removeEventListener('drop', onDrop);
     document.removeEventListener('keydown', onDocKeydown);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('pagehide', onPageHide);
+    if (scrollHost) scrollHost.removeEventListener('scroll', onAnyScroll);
+    window.removeEventListener('scroll', onAnyScroll, true);
+    if (outlineSpyTimer) { window.clearTimeout(outlineSpyTimer); outlineSpyTimer = 0; }
     root.classList.remove('is-docs-dragover');
     composing = false;
     destroyEditor();

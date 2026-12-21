@@ -1449,6 +1449,7 @@ export function createRichEditor(options = {}) {
 
   const slash = { open: false, blockId: null, start: 0, end: 0, query: '', items: [], index: 0, dismissed: '' };
   const linkPopover = { open: false, range: null, contentEl: null, blockId: null };
+  const blockMenu = { open: false, blockId: '', mode: '', suppressClickUntil: 0 };
 
   /* ---------- 基础 DOM 引用 ---------- */
 
@@ -1585,9 +1586,19 @@ export function createRichEditor(options = {}) {
     dragHandle.setAttribute('contenteditable', 'false');
     dragHandle.setAttribute('draggable', 'true');
     dragHandle.setAttribute('aria-label', '拖动排序');
-    dragHandle.title = '拖动排序';
+    dragHandle.setAttribute('aria-haspopup', 'menu');
+    dragHandle.title = '拖动排序 · 点击打开块菜单';
     dragHandle.textContent = '⋮⋮';
     el.appendChild(dragHandle);
+    const addBtn = rootDoc.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 're-block-add';
+    addBtn.setAttribute('contenteditable', 'false');
+    addBtn.setAttribute('aria-label', '在下方插入块');
+    addBtn.setAttribute('aria-haspopup', 'menu');
+    addBtn.title = '在下方插入块';
+    addBtn.textContent = '+';
+    el.appendChild(addBtn);
 
     if (block.type === 'code') {
       if (block.lang) el.dataset.lang = block.lang;
@@ -1816,6 +1827,8 @@ export function createRichEditor(options = {}) {
     renderAll();
     hideSlash();
     closeLinkPopover(false);
+    hideSelectionTools();
+    hideBlockMenu();
     const firstEditable = blocks.find((block) => canHoldCaret(block.type)) || blocks[0];
     lastActiveBlockId = firstEditable ? firstEditable.id : null;
     lastSelectionSig = '';
@@ -1878,6 +1891,47 @@ export function createRichEditor(options = {}) {
   linkEl.appendChild(linkApplyBtn);
   linkEl.appendChild(linkCancelBtn);
   editorEl.appendChild(linkEl);
+
+  const selToolsEl = rootDoc.createElement('div');
+  selToolsEl.className = 're-sel-tools';
+  selToolsEl.hidden = true;
+  selToolsEl.setAttribute('role', 'toolbar');
+  selToolsEl.setAttribute('aria-label', '文字格式');
+  selToolsEl.style.position = 'fixed';
+  const selCmdDefs = [
+    ['bold', 'B', '加粗 (Ctrl+B)'],
+    ['italic', 'I', '斜体 (Ctrl+I)'],
+    ['strike', 'S', '删除线'],
+    ['code', '</>', '行内代码'],
+    ['link', '链接', '插入或移除链接 (Ctrl+K)'],
+    ['clear', '清除格式', '清除文字格式'],
+  ];
+  for (const [cmd, label, title] of selCmdDefs) {
+    const btn = rootDoc.createElement('button');
+    btn.type = 'button';
+    btn.className = `re-sel-btn${cmd === 'link' || cmd === 'clear' ? ' is-text' : ''}`;
+    btn.dataset.selCmd = cmd;
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    btn.setAttribute('aria-pressed', 'false');
+    const glyph = rootDoc.createElement('span');
+    if (cmd === 'bold') glyph.className = 're-sel-glyph is-bold';
+    else if (cmd === 'italic') glyph.className = 're-sel-glyph is-italic';
+    else if (cmd === 'strike') glyph.className = 're-sel-glyph is-strike';
+    else if (cmd === 'code') glyph.className = 're-sel-glyph is-mono';
+    else glyph.className = 're-sel-glyph is-label';
+    glyph.textContent = label;
+    btn.appendChild(glyph);
+    selToolsEl.appendChild(btn);
+  }
+  const blockMenuEl = rootDoc.createElement('div');
+  blockMenuEl.className = 're-block-menu';
+  blockMenuEl.hidden = true;
+  blockMenuEl.setAttribute('role', 'menu');
+  blockMenuEl.style.position = 'fixed';
+  const floatingHost = rootDoc.body || editorEl;
+  floatingHost.appendChild(selToolsEl);
+  floatingHost.appendChild(blockMenuEl);
 
   while (root.firstChild) root.removeChild(root.firstChild);
   root.appendChild(editorEl);
@@ -2267,7 +2321,10 @@ export function createRichEditor(options = {}) {
     if (selectionTimer) return;
     selectionTimer = win.setTimeout(() => {
       selectionTimer = 0;
-      if (!destroyed && getSelectionContext()) emitSelection(false);
+      if (destroyed) return;
+      const ctx = getSelectionContext();
+      if (ctx) emitSelection(false);
+      updateSelectionTools();
     }, 0);
   }
 
@@ -2442,6 +2499,8 @@ export function createRichEditor(options = {}) {
   function openSlashMenu(block, contentEl, token) {
     const key = `${block.id}:${token.start}`;
     if (slash.dismissed && slash.dismissed !== key) slash.dismissed = '';
+    hideSelectionTools();
+    hideBlockMenu();
     slash.open = true;
     slash.blockId = block.id;
     slash.start = token.start;
@@ -2760,6 +2819,8 @@ export function createRichEditor(options = {}) {
     const sel = getGlobalSelection();
     if (!sel || !sel.rangeCount) return false;
     closeLinkPopover(false);
+    hideSelectionTools();
+    hideBlockMenu();
     linkPopover.open = true;
     linkPopover.range = ctx.range.cloneRange();
     linkPopover.contentEl = ctx.contentEl;
@@ -3503,6 +3564,7 @@ export function createRichEditor(options = {}) {
     const blockEl = handle.closest('.re-block');
     const blockId = blockEl ? blockEl.dataset.blockId : '';
     if (!blockId || !getBlock(blockId)) return;
+    blockMenu.suppressClickUntil = Date.now() + 350;
     clearDragState();
     dragState = { blockId };
     blockEl.classList.add('is-dragging');
@@ -3639,7 +3701,7 @@ export function createRichEditor(options = {}) {
     if (destroyed) return;
     if (slash.open) validateSlashSelection();
     const ctx = getSelectionContext();
-    if (!ctx) return;
+    if (!ctx) { hideSelectionTools(); return; }
     rememberTableFocus(ctx);
     lastActiveBlockId = ctx.block.id;
     scheduleSelectionEmit();
@@ -3650,6 +3712,16 @@ export function createRichEditor(options = {}) {
     const target = event.target;
     if (slash.open && !(target && slashEl.contains(target))) hideSlash();
     if (linkPopover.open && !(target && linkEl.contains(target))) closeLinkPopover(false);
+    if (blockMenu.open) {
+      const targetEl = elementFromNode(target);
+      const insideMenu = targetEl && blockMenuEl.contains(targetEl);
+      const onTrigger = targetEl && targetEl.closest ? targetEl.closest('.re-block-add, .re-block-drag') : null;
+      if (!insideMenu && !onTrigger) hideBlockMenu();
+    }
+    if (!selToolsEl.hidden) {
+      const targetEl = elementFromNode(target);
+      if (!targetEl || !selToolsEl.contains(targetEl)) hideSelectionTools();
+    }
   }
 
   function handleSelectionMaybe() {
@@ -3745,6 +3817,29 @@ export function createRichEditor(options = {}) {
   function handleEditorClick(event) {
     if (destroyed) return;
     const targetEl = elementFromNode(event.target);
+    const addBtn = targetEl ? targetEl.closest('.re-block-add') : null;
+    if (addBtn && editorEl.contains(addBtn)) {
+      event.preventDefault();
+      if (readOnly) return;
+      const blockEl = closestBlockElement(addBtn);
+      if (!blockEl) return;
+      const blockId = blockEl.dataset.blockId || '';
+      if (blockMenu.open && blockMenu.blockId === blockId && blockMenu.mode === 'insert') hideBlockMenu();
+      else openBlockMenu(blockId, 'insert', addBtn);
+      return;
+    }
+    const dragBtn = targetEl ? targetEl.closest('.re-block-drag') : null;
+    if (dragBtn && editorEl.contains(dragBtn)) {
+      event.preventDefault();
+      if (readOnly) return;
+      if (Date.now() < blockMenu.suppressClickUntil) return;
+      const blockEl = closestBlockElement(dragBtn);
+      if (!blockEl) return;
+      const blockId = blockEl.dataset.blockId || '';
+      if (blockMenu.open && blockMenu.blockId === blockId && blockMenu.mode === 'actions') hideBlockMenu();
+      else openBlockMenu(blockId, 'actions', dragBtn);
+      return;
+    }
     const tableBtn = targetEl ? targetEl.closest('[data-table-action]') : null;
     if (tableBtn && editorEl.contains(tableBtn)) {
       event.preventDefault();
@@ -3759,6 +3854,235 @@ export function createRichEditor(options = {}) {
     event.preventDefault();
   }
 
+  function hideSelectionTools() {
+    if (!selToolsEl.hidden) selToolsEl.hidden = true;
+  }
+
+  function updateSelectionTools() {
+    if (destroyed || readOnly || slash.open || linkPopover.open || blockMenu.open) {
+      hideSelectionTools();
+      return;
+    }
+    const ctx = getSelectionContext();
+    if (!ctx || ctx.kind === 'code' || !ctx.sel || ctx.sel.isCollapsed) {
+      hideSelectionTools();
+      return;
+    }
+    const scope = ctx.contentEl;
+    if (!scope) { hideSelectionTools(); return; }
+    if (!(scope.contains(ctx.range.commonAncestorContainer) || ctx.range.commonAncestorContainer === scope)) {
+      hideSelectionTools();
+      return;
+    }
+    let rect = null;
+    try {
+      const live = ctx.sel.rangeCount ? ctx.sel.getRangeAt(0) : ctx.range;
+      const rects = live.getClientRects ? live.getClientRects() : null;
+      if (rects && rects.length) rect = rects[0];
+      if (!rect || (!rect.width && !rect.height)) rect = live.getBoundingClientRect();
+    } catch (_) { rect = null; }
+    if (!rect || (!rect.width && !rect.height && !rect.top && !rect.left)) {
+      hideSelectionTools();
+      return;
+    }
+    selToolsEl.hidden = false;
+    const state = computeSelectionState();
+    selToolsEl.querySelectorAll('[data-sel-cmd]').forEach((btn) => {
+      const cmd = btn.dataset.selCmd;
+      let active = false;
+      if (cmd === 'bold') active = Boolean(state.bold);
+      else if (cmd === 'italic') active = Boolean(state.italic);
+      else if (cmd === 'strike') active = Boolean(state.strike);
+      else if (cmd === 'code') active = Boolean(state.code);
+      else if (cmd === 'link') active = Boolean(state.link);
+      if (cmd !== 'clear') {
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+    });
+    const width = selToolsEl.offsetWidth || 220;
+    const height = selToolsEl.offsetHeight || 32;
+    const winW = win.innerWidth || (rootDoc.documentElement && rootDoc.documentElement.clientWidth) || 1024;
+    const winH = win.innerHeight || (rootDoc.documentElement && rootDoc.documentElement.clientHeight) || 768;
+    let left = rect.left + (rect.width || 0) / 2 - width / 2;
+    left = Math.max(8, Math.min(left, winW - width - 8));
+    let top = rect.top - height - 8;
+    if (top < 8) top = Math.min(winH - height - 8, rect.bottom + 8);
+    selToolsEl.style.left = `${Math.round(left)}px`;
+    selToolsEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function onSelToolsClick(event) {
+    const targetEl = elementFromNode(event.target);
+    const btn = targetEl ? targetEl.closest('[data-sel-cmd]') : null;
+    if (!btn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (destroyed || readOnly) return;
+    const cmd = btn.dataset.selCmd || '';
+    if (cmd === 'clear') clearFormat();
+    else if (cmd === 'link') toggleInline('link');
+    else toggleInline(cmd);
+    hideSelectionTools();
+    win.setTimeout(() => { if (!destroyed) updateSelectionTools(); }, 0);
+  }
+
+  function hideBlockMenu() {
+    blockMenu.open = false;
+    blockMenu.blockId = '';
+    blockMenu.mode = '';
+    if (!blockMenuEl.hidden) blockMenuEl.hidden = true;
+    blockMenuEl.textContent = '';
+  }
+
+  function makeBlockMenuItem({ action, label, glyph, type, danger }) {
+    const btn = rootDoc.createElement('button');
+    btn.type = 'button';
+    btn.className = `re-block-menu-item${danger ? ' is-danger' : ''}`;
+    btn.dataset.blockMenuAction = action;
+    if (type) btn.dataset.blockMenuType = type;
+    btn.setAttribute('role', 'menuitem');
+    const glyphEl = rootDoc.createElement('span');
+    glyphEl.className = 're-menu-glyph';
+    glyphEl.textContent = glyph || '';
+    const labelEl = rootDoc.createElement('span');
+    labelEl.className = 're-menu-label';
+    labelEl.textContent = label;
+    btn.appendChild(glyphEl);
+    btn.appendChild(labelEl);
+    return btn;
+  }
+
+  function openBlockMenu(blockId, mode, anchorEl) {
+    if (destroyed || readOnly) return false;
+    const block = getBlock(blockId);
+    if (!block) return false;
+    const currentRect = anchorEl && anchorEl.getBoundingClientRect
+      ? anchorEl.getBoundingClientRect()
+      : blockMenuEl.getBoundingClientRect();
+    hideSelectionTools();
+    closeLinkPopover(false);
+    hideSlash();
+    blockMenu.open = true;
+    blockMenu.blockId = blockId;
+    blockMenu.mode = mode;
+    blockMenuEl.textContent = '';
+    if (mode === 'insert') {
+      const title = rootDoc.createElement('div');
+      title.className = 're-block-menu-title';
+      title.textContent = '在下方插入';
+      blockMenuEl.appendChild(title);
+      const grid = rootDoc.createElement('div');
+      grid.className = 're-block-menu-grid';
+      const insertTypes = ['paragraph', 'h1', 'h2', 'h3', 'bullet', 'numbered', 'todo', 'quote', 'code', 'table', 'divider'];
+      for (const type of insertTypes) {
+        const cmd = SLASH_COMMANDS.find((item) => item.id === type);
+        if (!cmd) continue;
+        grid.appendChild(makeBlockMenuItem({ action: 'insert', type, label: cmd.label, glyph: cmd.glyph }));
+      }
+      blockMenuEl.appendChild(grid);
+    } else {
+      blockMenuEl.appendChild(makeBlockMenuItem({ action: 'move-up', label: '上移', glyph: '↑' }));
+      blockMenuEl.appendChild(makeBlockMenuItem({ action: 'move-down', label: '下移', glyph: '↓' }));
+      blockMenuEl.appendChild(makeBlockMenuItem({ action: 'duplicate', label: '复制块', glyph: '⧉' }));
+      blockMenuEl.appendChild(makeBlockMenuItem({ action: 'open-insert', label: '在下方插入…', glyph: '+' }));
+      const sep = rootDoc.createElement('div');
+      sep.className = 're-block-menu-sep';
+      blockMenuEl.appendChild(sep);
+      blockMenuEl.appendChild(makeBlockMenuItem({ action: 'delete', label: '删除块', glyph: '⌫', danger: true }));
+    }
+    blockMenuEl.hidden = false;
+    const width = blockMenuEl.offsetWidth || 200;
+    const height = blockMenuEl.offsetHeight || 200;
+    const winW = win.innerWidth || 1024;
+    const winH = win.innerHeight || 768;
+    let left = currentRect.left - 8;
+    let top = currentRect.bottom + 6;
+    if (left + width > winW - 8) left = Math.max(8, winW - width - 8);
+    if (left < 8) left = 8;
+    if (top + height > winH - 8) top = Math.max(8, currentRect.top - height - 6);
+    blockMenuEl.style.left = `${Math.round(left)}px`;
+    blockMenuEl.style.top = `${Math.round(top)}px`;
+    return true;
+  }
+
+  function onBlockMenuClick(event) {
+    const targetEl = elementFromNode(event.target);
+    const btn = targetEl ? targetEl.closest('[data-block-menu-action]') : null;
+    if (!btn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (destroyed || readOnly) { hideBlockMenu(); return; }
+    const action = btn.dataset.blockMenuAction || '';
+    const blockId = blockMenu.blockId;
+    if (action === 'open-insert') {
+      openBlockMenu(blockId, 'insert', btn);
+      return;
+    }
+    hideBlockMenu();
+    if (action === 'insert') {
+      const type = btn.dataset.blockMenuType || 'paragraph';
+      insertBlock(type, { afterBlockId: blockId, after: true });
+      return;
+    }
+    if (action === 'move-up') moveBlockRelative(blockId, -1);
+    else if (action === 'move-down') moveBlockRelative(blockId, 1);
+    else if (action === 'duplicate') duplicateBlock(blockId);
+    else if (action === 'delete') deleteBlockById(blockId);
+  }
+
+  function moveBlockRelative(blockId, delta) {
+    if (destroyed || readOnly) return false;
+    const from = getBlockIndex(blockId);
+    if (from < 0) return false;
+    const block = blocks[from];
+    if (block) readBlockFromDom(elements.get(blockId), block);
+    const targetIndex = from + delta;
+    if (targetIndex < 0 || targetIndex >= blocks.length) return false;
+    const moved = moveBlock(blocks, blockId, targetIndex);
+    blocks = ensureTrailingEditable(moved);
+    syncDom(blocks);
+    const target = getBlock(blockId);
+    if (target) {
+      if (target.type === 'table') focusBlockCaret(blockId, 0, { cell: { row: 0, col: 0 } });
+      else if (canHoldCaret(target.type)) focusBlockCaret(blockId, null);
+    }
+    lastActiveBlockId = blockId;
+    scheduleChange();
+    emitOutline(false);
+    emitSelection(true);
+    return true;
+  }
+
+  function deleteBlockById(blockId) {
+    if (destroyed || readOnly) return false;
+    const idx = getBlockIndex(blockId);
+    if (idx < 0) return false;
+    const remaining = blocks.filter((block) => block.id !== blockId);
+    if (!remaining.length) {
+      blocks = [makeBlock('paragraph', { id: blockId, html: '' })];
+    } else {
+      blocks = ensureTrailingEditable(remaining);
+    }
+    syncDom(blocks);
+    const nextBlock = blocks[Math.min(idx, blocks.length - 1)] || blocks[0];
+    if (nextBlock) {
+      if (nextBlock.type === 'table') focusBlockCaret(nextBlock.id, 0, { cell: { row: 0, col: 0 } });
+      else if (canHoldCaret(nextBlock.type)) focusBlockCaret(nextBlock.id, null);
+    }
+    scheduleChange();
+    emitOutline(false);
+    emitSelection(true);
+    return true;
+  }
+
+  function handleDocBlockMenuKey(event) {
+    if (event.key === 'Escape' && blockMenu.open) {
+      event.preventDefault();
+      hideBlockMenu();
+    }
+  }
+
   /* ---------- 只读 / 块转换 / 工具栏 API ---------- */
 
   function setReadOnly(next) {
@@ -3769,6 +4093,8 @@ export function createRichEditor(options = {}) {
     editorEl.setAttribute('aria-readonly', readOnly ? 'true' : 'false');
     hideSlash();
     closeLinkPopover(false);
+    hideSelectionTools();
+    hideBlockMenu();
     const attr = editableAttr();
     editorEl.querySelectorAll('.re-content').forEach((el) => el.setAttribute('contenteditable', attr));
     editorEl.querySelectorAll('.re-table-cell').forEach((el) => el.setAttribute('contenteditable', attr));
@@ -4172,7 +4498,11 @@ export function createRichEditor(options = {}) {
     listeners.length = 0;
     hideSlash();
     closeLinkPopover(false);
+    hideSelectionTools();
+    hideBlockMenu();
     elements.clear();
+    if (selToolsEl.parentNode) selToolsEl.parentNode.removeChild(selToolsEl);
+    if (blockMenuEl.parentNode) blockMenuEl.parentNode.removeChild(blockMenuEl);
     if (editorEl.parentNode) editorEl.parentNode.removeChild(editorEl);
   }
 
@@ -4211,6 +4541,10 @@ export function createRichEditor(options = {}) {
   addListener(editorEl, 'mouseup', handleSelectionMaybe);
   addListener(slashEl, 'mousedown', (event) => event.preventDefault());
   addListener(slashEl, 'click', onSlashClick);
+  addListener(selToolsEl, 'mousedown', (event) => event.preventDefault());
+  addListener(selToolsEl, 'click', onSelToolsClick);
+  addListener(blockMenuEl, 'mousedown', (event) => event.preventDefault());
+  addListener(blockMenuEl, 'click', onBlockMenuClick);
   addListener(linkEl, 'mousedown', (event) => event.stopPropagation());
   addListener(linkApplyBtn, 'click', applyLinkPopover);
   addListener(linkCancelBtn, 'click', () => closeLinkPopover(true));
@@ -4220,6 +4554,17 @@ export function createRichEditor(options = {}) {
   });
   addListener(rootDoc, 'selectionchange', handleDocSelectionChange);
   addListener(rootDoc, 'mousedown', handleDocMouseDown);
+  addListener(rootDoc, 'keydown', handleDocBlockMenuKey);
+  addListener(rootDoc, 'scroll', (event) => {
+    const target = elementFromNode(event.target);
+    if (target && blockMenuEl.contains(target)) return;
+    hideSelectionTools();
+    hideBlockMenu();
+  }, true);
+  addListener(win, 'resize', () => {
+    hideSelectionTools();
+    hideBlockMenu();
+  });
 
   loadBlocks(markdownToBlocks(opts.initialMarkdown ?? ''), { emitOutline: true });
 

@@ -319,13 +319,14 @@ function makeContext(route) {
   };
 }
 
-function runPageCleanup() {
+async function runPageCleanup() {
   for (const id of pageIntervals) window.clearInterval(id);
   pageIntervals = [];
-  if (typeof cleanupPage === 'function') {
-    try { cleanupPage(); } catch (err) { console.error('页面清理失败', err); }
-  }
+  const cleanup = cleanupPage;
   cleanupPage = null;
+  if (typeof cleanup === 'function') {
+    try { await cleanup(); } catch (err) { console.error('页面清理失败', err); }
+  }
 }
 
 async function renderRoute(opts = {}) {
@@ -337,7 +338,7 @@ async function renderRoute(opts = {}) {
   const view = document.getElementById('view');
   if (!content || !view) return;
   const scrollTop = opts.preserveScroll ? content.scrollTop : 0;
-  runPageCleanup();
+  await runPageCleanup();
   updateChrome();
   view.innerHTML = '';
   if (state.viewingArchive) {
@@ -892,7 +893,7 @@ async function boot() {
 
 window.addEventListener('beforeunload', () => {
   if (globalTimer) window.clearInterval(globalTimer);
-  runPageCleanup();
+  void runPageCleanup();
 });
 
 boot();
