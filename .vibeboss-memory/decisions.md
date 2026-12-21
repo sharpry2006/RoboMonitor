@@ -40,3 +40,8 @@
 - **纯函数与测试**：`web/js/rich-editor.js` 导出 `moveBlock(blocks, blockId, toIndex)`：返回新数组、越界钳制到首尾、未知 id / 非法入参安全返回等值副本、不修改入参；`tests/rich-editor.test.mjs` 新增第 16 项，全量 263/263 通过。
 - **拖拽交互**：每个 `.re-block` 左侧渲染 `.re-block-drag` 手柄（draggable、`⋮⋮`、只读隐藏）；dragstart/dragover/drop/dragend 处理跨块移动，`.is-dragging` 与 `.is-drop-before/after` 提供状态与指示线，drop 后调用 `moveBlock` + `ensureTrailingEditable` 维护末尾可编辑段落并触发 onChange/emitOutline；`docs.css` 为 `.re-blocks` 左侧留 24px 并新增手柄、指示线样式。
 - **验证**：无头 Chrome CDP 实测通过（A 拖到 C 之后、表格拖到 B 之前、自拖无变化、只读隐藏且不可拖、无控制台错误）；提交 `0082dcc`。
+
+## 2026-12-21 · 编辑器体验优化：无缝自动保存与飞书式交互（用户反馈 + 参考飞书）
+- **无缝自动保存**：根据用户反馈「修改到一半切换文档弹出放弃未保存确认框」与飞书自动保存体验，新增 `flushPendingSave()` 并接入切换文档/wiki、新建、导入、seed、存储切换、离开 `/docs` 路由（app.js cleanup async）、`visibilitychange=hidden`、`pagehide`；移除 `guardUnsaved` 与「放弃未保存的修改？」弹窗；保存失败/冲突才中止切换并保留当前文档；空标题自动回退首个大纲标题/首行/未命名文档；`AUTOSAVE_MS` 1200→600ms；保存状态收敛为标题行单一轻量按钮，移除主保存按钮与底栏重复状态；破坏性删除/横幅显式重新加载仍保留确认。
+- **飞书式交互**：`rich-editor.js` 新增选区浮动工具栏（B/I/S/行内代码/链接/清除格式，fixed 定位，mousedown preventDefault 保留选区）；块左侧 `+` 打开 11 类块插入菜单（`.re-block-menu`，`insertBlock(type,{afterBlockId,after:true})`），`⋮⋮` 可拖拽并在点击时打开块操作菜单（上移/下移/复制块/在下方插入/删除块）；`docs.js` 大纲增加滚动监听与 70ms 防抖的滚动高亮（视口 32% 阈值、触底选最后标题）；`docs.css` 新增相关样式并把 `.re-blocks` 左侧留白扩为 44px。
+- **验证与规则**：无头 Chrome CDP 全流程通过（切换文档/新建/离开路由自动保存无确认框、空标题回退、选区加粗 `**测试加粗**`、`+` 插入 h2 保存、块菜单复制/删除、大纲滚动 activeIndex=2、0 控制台错误）；`tests/` 263/263、`check-web` 38/157/26；规则沉淀到 `spec/editor-ux.md`；提交 `d89cbe0`。
