@@ -773,6 +773,80 @@ function buildTableData(rawRows, rawAlign) {
   return { rows, align };
 }
 
+const MAX_TABLE_COLS = 32;
+
+function editableTableData(block) {
+  if (!block || block.type !== 'table') return null;
+  const data = buildTableData(block.rows, block.align);
+  const align = data.align.map((value) => {
+    const a = String(value ?? '').trim().toLowerCase();
+    return a === 'center' || a === 'right' ? a : 'left';
+  });
+  const cols = Math.max(1, align.length);
+  const rows = data.rows.map((row) => {
+    const next = row.slice();
+    while (next.length < cols) next.push('');
+    return next;
+  });
+  if (!rows.length) rows.push(new Array(cols).fill(''));
+  return { rows, align };
+}
+
+function tableInsertIndex(index, length) {
+  if (index === null || index === undefined || index === '') return length;
+  const n = Number(index);
+  if (!Number.isFinite(n)) return length;
+  return Math.max(0, Math.min(Math.trunc(n), length));
+}
+
+/* 表格编辑纯函数：返回新 table block，不修改入参；非法操作返回 null。 */
+export function insertTableRow(block, index = null) {
+  const data = editableTableData(block);
+  if (!data) return null;
+  const pos = tableInsertIndex(index, data.rows.length);
+  const rows = data.rows.map((row) => row.slice());
+  rows.splice(pos, 0, new Array(data.align.length).fill(''));
+  return { ...block, type: 'table', rows, align: data.align.slice() };
+}
+
+export function removeTableRow(block, index) {
+  const data = editableTableData(block);
+  if (!data || data.rows.length <= 1) return null;
+  const idx = Number(index);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= data.rows.length) return null;
+  const rows = data.rows.filter((_, i) => i !== idx).map((row) => row.slice());
+  return { ...block, type: 'table', rows, align: data.align.slice() };
+}
+
+export function insertTableColumn(block, index = null) {
+  const data = editableTableData(block);
+  if (!data || data.align.length >= MAX_TABLE_COLS) return null;
+  const pos = tableInsertIndex(index, data.align.length);
+  const rows = data.rows.map((row) => {
+    const next = row.slice();
+    next.splice(pos, 0, '');
+    return next;
+  });
+  const align = data.align.slice();
+  align.splice(pos, 0, 'left');
+  return { ...block, type: 'table', rows, align };
+}
+
+export function removeTableColumn(block, index) {
+  const data = editableTableData(block);
+  if (!data || data.align.length <= 1) return null;
+  const idx = Number(index);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= data.align.length) return null;
+  const rows = data.rows.map((row) => {
+    const next = row.slice();
+    next.splice(idx, 1);
+    return next;
+  });
+  const align = data.align.slice();
+  align.splice(idx, 1);
+  return { ...block, type: 'table', rows, align };
+}
+
 export function makeBlock(type, patch = {}) {
   const t = normalizeBlockType(type);
   const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {};
@@ -1349,6 +1423,7 @@ export function createRichEditor(options = {}) {
   let placeholderEl = null;
   let composing = false;
   let lastActiveBlockId = null;
+  const tableFocus = new Map();
   let changeTimer = 0;
   let selectionTimer = 0;
   let outlineSig = '';
@@ -1398,6 +1473,36 @@ export function createRichEditor(options = {}) {
     renderedContent.set(codeEl, { kind: 'code', text: value });
   }
 
+  function tableToolsDom(block) {
+    const tools = rootDoc.createElement('div');
+    tools.className = 're-table-tools';
+    tools.setAttribute('contenteditable', 'false');
+    tools.setAttribute('role', 'toolbar');
+    tools.setAttribute('aria-label', '表格操作');
+    const rows = Array.isArray(block.rows) ? block.rows : [];
+    const align = Array.isArray(block.align) ? block.align : [];
+    let cols = Math.max(1, align.length);
+    for (const row of rows) if (Array.isArray(row) && row.length > cols) cols = row.length;
+    const defs = [
+      ['add-row', '＋行', '在下方插入行', false],
+      ['add-col', '＋列', '在右侧插入列', cols >= MAX_TABLE_COLS],
+      ['del-row', '－行', '删除当前行', rows.length <= 1],
+      ['del-col', '－列', '删除当前列', cols <= 1],
+    ];
+    for (const [action, label, title, disabled] of defs) {
+      const btn = rootDoc.createElement('button');
+      btn.type = 'button';
+      btn.className = `re-table-tool${action.startsWith('del-') ? ' is-danger' : ''}`;
+      btn.dataset.tableAction = action;
+      btn.title = title;
+      btn.setAttribute('aria-label', title);
+      btn.textContent = label;
+      btn.disabled = Boolean(disabled);
+      tools.appendChild(btn);
+    }
+    return tools;
+  }
+
   function buildTableDom(block) {
     const wrap = rootDoc.createElement('div');
     wrap.className = 're-table-wrap';
@@ -1428,7 +1533,11 @@ export function createRichEditor(options = {}) {
     });
     table.appendChild(thead);
     table.appendChild(tbody);
-    wrap.appendChild(table);
+    const scroll = rootDoc.createElement('div');
+    scroll.className = 're-table-scroll';
+    scroll.appendChild(table);
+    wrap.appendChild(tableToolsDom(block));
+    wrap.appendChild(scroll);
     renderedTable.set(wrap, JSON.stringify([block.rows || [], block.align || []]));
     return wrap;
   }
@@ -1769,6 +1878,13 @@ export function createRichEditor(options = {}) {
   function getTableCells(blockEl) {
     if (!blockEl) return [];
     return Array.from(blockEl.querySelectorAll('.re-table-cell'));
+  }
+
+  function rememberTableFocus(ctx) {
+    if (!ctx || ctx.kind !== 'table' || !ctx.block || !ctx.cell) return;
+    const row = Number(ctx.cell.dataset.row);
+    const col = Number(ctx.cell.dataset.col);
+    if (Number.isInteger(row) && Number.isInteger(col)) tableFocus.set(ctx.block.id, { row, col });
   }
 
   function elementFromNode(node) {
@@ -2917,8 +3033,10 @@ export function createRichEditor(options = {}) {
 
   function addTableRow(block) {
     if (!block || block.type !== 'table') return -1;
-    const cols = Math.max(1, Array.isArray(block.align) ? block.align.length : 0, ...block.rows.map((row) => (Array.isArray(row) ? row.length : 0)));
-    block.rows.push(new Array(cols).fill(''));
+    const next = insertTableRow(block, null);
+    if (!next) return -1;
+    block.rows = next.rows;
+    block.align = next.align;
     return block.rows.length - 1;
   }
 
@@ -3369,7 +3487,17 @@ export function createRichEditor(options = {}) {
     const blockEl = target && target.closest ? target.closest('.re-block') : null;
     if (blockEl && blocksEl.contains(blockEl)) {
       const block = getBlock(blockEl.dataset.blockId);
-      if (block) lastActiveBlockId = block.id;
+      if (block) {
+        lastActiveBlockId = block.id;
+        if (block.type === 'table') {
+          const cell = target.closest ? target.closest('.re-table-cell') : null;
+          if (cell) {
+            const row = Number(cell.dataset.row);
+            const col = Number(cell.dataset.col);
+            if (Number.isInteger(row) && Number.isInteger(col)) tableFocus.set(block.id, { row, col });
+          }
+        }
+      }
     }
   }
 
@@ -3378,6 +3506,7 @@ export function createRichEditor(options = {}) {
     if (slash.open) validateSlashSelection();
     const ctx = getSelectionContext();
     if (!ctx) return;
+    rememberTableFocus(ctx);
     lastActiveBlockId = ctx.block.id;
     scheduleSelectionEmit();
   }
@@ -3392,12 +3521,105 @@ export function createRichEditor(options = {}) {
   function handleSelectionMaybe() {
     if (destroyed) return;
     if (slash.open) validateSlashSelection();
-    if (getSelectionContext()) scheduleSelectionEmit();
+    const ctx = getSelectionContext();
+    if (ctx) {
+      rememberTableFocus(ctx);
+      scheduleSelectionEmit();
+    }
+  }
+
+  function handleEditorMouseDown(event) {
+    if (destroyed) return;
+    const btn = elementFromNode(event.target)?.closest?.('[data-table-action]');
+    if (btn && editorEl.contains(btn)) event.preventDefault();
+  }
+
+  function handleTableAction(button) {
+    if (destroyed || readOnly) return false;
+    const blockEl = closestBlockElement(button);
+    if (!blockEl) return false;
+    const block = getBlock(blockEl.dataset.blockId);
+    if (!block || block.type !== 'table') return false;
+    readBlockFromDom(blockEl, block);
+    const ctx = getSelectionContext();
+    let target = null;
+    if (ctx && ctx.kind === 'table' && ctx.block && ctx.block.id === block.id) {
+      const row = Number(ctx.cell.dataset.row);
+      const col = Number(ctx.cell.dataset.col);
+      if (Number.isInteger(row) && Number.isInteger(col)) target = { row, col };
+    }
+    if (!target) {
+      const active = rootDoc.activeElement;
+      const activeCell = active && active.closest ? active.closest('.re-table-cell') : null;
+      if (activeCell && blockEl.contains(activeCell)) {
+        const row = Number(activeCell.dataset.row);
+        const col = Number(activeCell.dataset.col);
+        if (Number.isInteger(row) && Number.isInteger(col)) target = { row, col };
+      }
+    }
+    if (!target) {
+      const remembered = tableFocus.get(block.id);
+      if (remembered && Number.isInteger(remembered.row) && Number.isInteger(remembered.col)) {
+        target = { row: remembered.row, col: remembered.col };
+      }
+    }
+    const rows = Array.isArray(block.rows) ? block.rows : [];
+    const cols = Math.max(1, Array.isArray(block.align) ? block.align.length : 0, ...rows.map((row) => (Array.isArray(row) ? row.length : 0)));
+    const action = button.dataset.tableAction;
+    let next = null;
+    let focusRow = 0;
+    let focusCol = 0;
+    if (action === 'add-row') {
+      const at = target ? Math.min(target.row + 1, rows.length) : rows.length;
+      next = insertTableRow(block, at);
+      if (!next) return false;
+      focusRow = Math.min(at, next.rows.length - 1);
+      focusCol = target ? Math.min(target.col, next.align.length - 1) : 0;
+    } else if (action === 'add-col') {
+      const at = target ? Math.min(target.col + 1, cols) : cols;
+      next = insertTableColumn(block, at);
+      if (!next) return false;
+      focusRow = target ? Math.max(0, Math.min(target.row, next.rows.length - 1)) : 0;
+      focusCol = Math.min(at, next.align.length - 1);
+    } else if (action === 'del-row') {
+      if (!target) return false;
+      next = removeTableRow(block, target.row);
+      if (!next) return false;
+      focusRow = Math.min(target.row, next.rows.length - 1);
+      focusCol = Math.min(target.col, next.align.length - 1);
+    } else if (action === 'del-col') {
+      if (!target) return false;
+      next = removeTableColumn(block, target.col);
+      if (!next) return false;
+      focusRow = Math.max(0, Math.min(target.row, next.rows.length - 1));
+      focusCol = Math.min(target.col, next.align.length - 1);
+    } else {
+      return false;
+    }
+    const idx = getBlockIndex(block.id);
+    if (idx < 0) return false;
+    blocks = blocks.slice();
+    blocks[idx] = next;
+    syncDom(blocks);
+    tableFocus.set(block.id, { row: focusRow, col: focusCol });
+    focusBlockCaret(block.id, 0, { cell: { row: focusRow, col: focusCol }, toStart: true });
+    scheduleChange();
+    emitSelection(true);
+    return true;
   }
 
   function handleEditorClick(event) {
-    if (destroyed || readOnly) return;
-    const anchor = elementFromNode(event.target)?.closest?.('a[href]');
+    if (destroyed) return;
+    const targetEl = elementFromNode(event.target);
+    const tableBtn = targetEl ? targetEl.closest('[data-table-action]') : null;
+    if (tableBtn && editorEl.contains(tableBtn)) {
+      event.preventDefault();
+      if (readOnly) return;
+      try { handleTableAction(tableBtn); } catch (error) { reportError(error); }
+      return;
+    }
+    if (readOnly) return;
+    const anchor = targetEl ? targetEl.closest('a[href]') : null;
     if (!anchor || !editorEl.contains(anchor)) return;
     if (event.ctrlKey || event.metaKey) return;
     event.preventDefault();
@@ -3846,6 +4068,7 @@ export function createRichEditor(options = {}) {
   });
   addListener(editorEl, 'change', handleCheckboxChange);
   addListener(editorEl, 'focusin', handleFocusIn);
+  addListener(editorEl, 'mousedown', handleEditorMouseDown);
   addListener(editorEl, 'click', handleEditorClick);
   addListener(editorEl, 'keyup', handleSelectionMaybe);
   addListener(editorEl, 'mouseup', handleSelectionMaybe);

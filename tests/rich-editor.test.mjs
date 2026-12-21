@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BLOCK_META, BLOCK_TYPES, blocksToMarkdown, createRichEditor, indentBlock, inlineHtmlToMarkdown,
-  inlineMarkdownToHtml, makeBlock, markdownToBlocks, mergeBlockIntoPrevious, mountRichEditor,
-  normalizeBlocks, splitBlockAt,
+  inlineMarkdownToHtml, insertTableColumn, insertTableRow, makeBlock, markdownToBlocks,
+  mergeBlockIntoPrevious, mountRichEditor, normalizeBlocks, removeTableColumn, removeTableRow,
+  splitBlockAt,
 } from '../web/js/rich-editor.js';
 import { renderMarkdown } from '../web/js/markdown.js';
 
@@ -649,4 +650,76 @@ test('14. 大文档 200 块转换稳定', () => {
   assert.ok(md1.includes('`code`'));
   // 再次转换保持块数量与类型序列
   assert.deepEqual(typesOf(parsed), typesOf(blocks));
+});
+
+test('15. 表格行列增删纯函数：不可变、对齐保留、边界与还原', () => {
+  const table = makeBlock('table', {
+    id: 'tbl-ops',
+    rows: [['名称', '进度'], ['英雄', '<strong>80%</strong>']],
+    align: ['left', 'right'],
+  });
+  const before = JSON.stringify(table);
+
+  // 行：指定位置插入（在 index 之前）、默认追加、越界钳制
+  const rowAt1 = insertTableRow(table, 1);
+  assert.deepEqual(rowAt1.rows, [['名称', '进度'], ['', ''], ['英雄', '<strong>80%</strong>']]);
+  assert.equal(rowAt1.id, 'tbl-ops');
+  assert.deepEqual(rowAt1.align, ['left', 'right']);
+  const rowAppend = insertTableRow(table);
+  assert.deepEqual(rowAppend.rows[rowAppend.rows.length - 1], ['', '']);
+  assert.equal(rowAppend.rows.length, 3);
+  assert.equal(insertTableRow(table, 999).rows[2].length, 2);
+  assert.equal(insertTableRow(table, 0).rows[0][0], '');
+  assert.equal(insertTableRow(table, 'bad').rows.length, 3);
+
+  // 行：删除与最小 1 行限制；删除表头后下一行成为表头
+  const removedFirst = removeTableRow(table, 0);
+  assert.deepEqual(removedFirst.rows, [['英雄', '<strong>80%</strong>']]);
+  const singleRow = makeBlock('table', { id: 'one', rows: [['唯一']], align: ['left'] });
+  assert.equal(removeTableRow(singleRow, 0), null);
+  assert.equal(removeTableRow(table, 5), null);
+  assert.equal(removeTableRow(table, -1), null);
+
+  // 列：指定位置插入（保留相邻列对齐，新列 left）、默认追加
+  const colAt1 = insertTableColumn(table, 1);
+  assert.deepEqual(colAt1.rows, [['名称', '', '进度'], ['英雄', '', '<strong>80%</strong>']]);
+  assert.deepEqual(colAt1.align, ['left', 'left', 'right']);
+  const colAppend = insertTableColumn(table);
+  assert.deepEqual(colAppend.rows[0], ['名称', '进度', '']);
+  assert.deepEqual(colAppend.align, ['left', 'right', 'left']);
+
+  // 列：删除与最小 1 列限制
+  const colRemoved = removeTableColumn(table, 0);
+  assert.deepEqual(colRemoved.rows, [['进度'], ['<strong>80%</strong>']]);
+  assert.deepEqual(colRemoved.align, ['right']);
+  const oneCol = makeBlock('table', { id: 'c1', rows: [['a'], ['b']], align: ['left'] });
+  assert.equal(removeTableColumn(oneCol, 0), null);
+  assert.equal(removeTableColumn(table, 2), null);
+
+  // 原块不被修改，非法入参安全返回 null
+  assert.equal(JSON.stringify(table), before);
+  assert.equal(insertTableRow(null), null);
+  assert.equal(insertTableRow(makeBlock('paragraph')), null);
+  assert.equal(removeTableRow(null, 0), null);
+  assert.equal(insertTableColumn(undefined), null);
+  assert.equal(removeTableColumn('bad', 0), null);
+
+  // 30 列后再加列最多 32 列
+  const wide = makeBlock('table', {
+    rows: [Array.from({ length: 32 }, (_, i) => `c${i}`)],
+    align: new Array(32).fill('left'),
+  });
+  assert.equal(insertTableColumn(wide), null);
+  const narrowed = removeTableColumn(wide, 31);
+  assert.equal(narrowed.align.length, 31);
+  assert.equal(insertTableColumn(narrowed).align.length, 32);
+
+  // 操作后 Markdown 往返保持结构
+  const blocks = [colAt1];
+  const md = blocksToMarkdown(blocks);
+  assert.ok(md.includes('| 名称 |  | 进度 |'));
+  assert.ok(md.includes('| --- | --- | ---: |'));
+  const parsed = markdownToBlocks(md);
+  assert.deepEqual(parsed[0].rows, colAt1.rows);
+  assert.deepEqual(parsed[0].align, colAt1.align);
 });
