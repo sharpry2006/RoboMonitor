@@ -1,0 +1,25 @@
+{
+  "name": "RM 战情台 · RoboMaster Progress Hub",
+  "short_name": "RM 战情台",
+  "description": "RoboMaster 战队研发、预算、队员、制造与打印机全流程可视化",
+  "lang": "zh-CN",
+  "start_url": "/#/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#18191c",
+  "theme_color": "#18191c",
+  "icons": [
+    {
+      "src": "/assets/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

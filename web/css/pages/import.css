@@ -1,0 +1,868 @@
+/* ==========================================================================
+   文档 / 表格智能导入向导（import-dialog.js）
+   Magpie / WinUI 3 扁平描边风格 · 仅使用 base.css 设计 token
+   ========================================================================== */
+
+/* 弹窗宽度：映射表与规范化预览需要比默认 lg 略宽 */
+.modal.imp-modal {
+  width: min(900px, 100%);
+}
+
+.imp-modal .modal-foot {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.imp-foot-status {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.imp-import-btn {
+  min-width: 136px;
+}
+
+.imp-import-ico,
+.imp-btn-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* --------------------------------------------------------------------------
+   Wizard 布局与分区
+   -------------------------------------------------------------------------- */
+
+.imp-wizard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.imp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+}
+
+.imp-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.imp-step-no {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.imp-step-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+
+.imp-step-title .icon {
+  color: var(--accent);
+}
+
+.imp-hint {
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.imp-mt-4 {
+  margin-top: 4px;
+}
+
+.imp-dim {
+  color: var(--text-3);
+}
+
+/* --------------------------------------------------------------------------
+   1. 来源选择：上传 / 粘贴 / 拖拽区
+   -------------------------------------------------------------------------- */
+
+.imp-mode-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.imp-mode-seg {
+  flex: none;
+}
+
+.imp-mode-seg .seg-btn {
+  height: 26px;
+}
+
+.imp-mode-seg .seg-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.imp-drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  padding: 18px 14px;
+  border: 1px dashed var(--stroke-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  color: var(--text-2);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+
+.imp-drop:hover {
+  border-color: var(--stroke-accent);
+  background: var(--surface-2);
+}
+
+.imp-drop:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.imp-drop.dragover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.imp-drop.is-disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.imp-drop-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 2px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.imp-drop-title {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.imp-drop-sub {
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.imp-format-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.imp-format-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-xs);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.imp-file-input {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.imp-paste {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.imp-paste .textarea {
+  min-height: 120px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.imp-paste-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* --------------------------------------------------------------------------
+   2. 解析结果 / 工作表选择 / 文档段落
+   -------------------------------------------------------------------------- */
+
+.imp-placeholder {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--stroke);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.imp-placeholder > .icon {
+  flex: none;
+  margin-top: 1px;
+}
+
+.imp-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.imp-loading .icon {
+  color: var(--accent);
+}
+
+.imp-spin {
+  animation: imp-spin 1s linear infinite;
+}
+
+@keyframes imp-spin {
+  to { transform: rotate(360deg); }
+}
+
+.imp-wizard .btn.is-loading .icon,
+.imp-wizard .btn.is-loading .imp-btn-ico .icon,
+.imp-import-btn.is-loading .icon {
+  animation: imp-spin 1s linear infinite;
+}
+
+.imp-parse-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.imp-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-xs);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 1;
+}
+
+.imp-file-chip > .icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.imp-file-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.imp-warnings .imp-list,
+.imp-failures .imp-list {
+  margin-top: 3px;
+}
+
+.imp-list {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.imp-list li {
+  margin: 1px 0;
+  overflow-wrap: anywhere;
+}
+
+.imp-table-pick {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.imp-inline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.imp-table-pick .select {
+  flex: 0 1 300px;
+  width: auto;
+  min-width: 200px;
+  max-width: 100%;
+}
+
+.imp-table-single {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.imp-table-single > .icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.imp-table-single strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.imp-doc-preview {
+  max-height: 180px;
+  overflow: auto;
+  padding: 9px 11px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.imp-doc-note {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+/* --------------------------------------------------------------------------
+   3. 目标选择与自动识别
+   -------------------------------------------------------------------------- */
+
+.imp-target-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 12px;
+  min-width: 0;
+}
+
+.imp-target-grid > .field {
+  flex: 1 1 230px;
+  min-width: 0;
+}
+
+.imp-inline-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 5px;
+  color: var(--warning);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.imp-inline-warn > .icon {
+  flex: none;
+  margin-top: 1px;
+}
+
+.imp-detect {
+  margin-top: 2px;
+}
+
+.imp-detect-meta {
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.imp-detect-cand {
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.imp-detect-action {
+  margin-top: 5px;
+}
+
+.imp-detect-action .link-btn {
+  vertical-align: middle;
+}
+
+/* --------------------------------------------------------------------------
+   4. 列映射
+   -------------------------------------------------------------------------- */
+
+.imp-map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.imp-map-count {
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.imp-map-required {
+  min-width: 0;
+}
+
+.imp-scroll {
+  max-width: 100%;
+}
+
+/* 覆盖 components.css 中 .table 的 680px 最小宽度 */
+.imp-table {
+  min-width: 0;
+}
+
+.imp-map-table {
+  min-width: 520px;
+}
+
+.imp-map-table th:nth-child(1),
+.imp-map-table td:nth-child(1) {
+  width: 28%;
+}
+
+.imp-map-table th:nth-child(2),
+.imp-map-table td:nth-child(2) {
+  width: 30%;
+}
+
+.imp-map-table th:nth-child(3),
+.imp-map-table td:nth-child(3) {
+  width: 42%;
+}
+
+.imp-col-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.imp-col-idx {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-xs);
+  background: var(--surface-3);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.imp-source-name {
+  min-width: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.imp-sample-cell {
+  max-width: 200px;
+}
+
+.imp-sample {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.imp-map-select {
+  width: 100%;
+  min-width: 160px;
+  height: 30px;
+  font-size: 12px;
+}
+
+.imp-map-select.is-mapped {
+  border-color: var(--stroke-accent);
+  background-color: var(--accent-soft);
+  color: var(--text);
+}
+
+/* --------------------------------------------------------------------------
+   5. 规范化预览与校验
+   -------------------------------------------------------------------------- */
+
+.imp-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.imp-stat {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+
+.imp-stat-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.imp-stat-label .icon {
+  flex: none;
+}
+
+.imp-stat-value {
+  margin-top: 3px;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.imp-stat-unit {
+  margin-left: 3px;
+  color: var(--text-3);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.imp-stat.accent .imp-stat-value { color: var(--accent); }
+.imp-stat.ok .imp-stat-value { color: var(--success); }
+.imp-stat.bad .imp-stat-value { color: var(--danger); }
+
+.imp-stat.accent .imp-stat-label .icon { color: var(--accent); }
+.imp-stat.ok .imp-stat-label .icon { color: var(--success); }
+.imp-stat.bad .imp-stat-label .icon { color: var(--danger); }
+
+.imp-failures {
+  min-width: 0;
+}
+
+.imp-failures .imp-hint {
+  margin-top: 3px;
+  color: var(--text-3);
+}
+
+.imp-fail-list li {
+  overflow-wrap: anywhere;
+}
+
+.imp-issues-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.imp-block-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.imp-block-title > .icon {
+  color: var(--accent);
+}
+
+.imp-issues-block .imp-block-title > .icon {
+  color: var(--danger);
+}
+
+.imp-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--danger) 26%, transparent);
+  border-radius: var(--r-xs);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.imp-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.imp-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 20%, transparent);
+  border-radius: var(--r-sm);
+  background: var(--danger-soft);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.imp-issue > .icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--danger);
+}
+
+.imp-issue.warning {
+  border-color: color-mix(in srgb, var(--warning) 22%, transparent);
+  background: var(--warning-soft);
+}
+
+.imp-issue.warning > .icon {
+  color: var(--warning);
+}
+
+.imp-issue > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.imp-issue b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.imp-issues-more {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.imp-preview-head {
+  margin-top: 2px;
+}
+
+.imp-preview-note {
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.imp-preview-table {
+  width: max-content;
+  min-width: 100%;
+}
+
+.imp-preview-table th,
+.imp-preview-table td {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.imp-preview-table th.imp-th-row,
+.imp-preview-table td.imp-th-row {
+  width: 48px;
+  max-width: none;
+  text-align: right;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.imp-preview-table th .imp-req {
+  color: var(--danger);
+  margin-left: 1px;
+}
+
+.imp-preview-table td.imp-cell-status {
+  width: 1%;
+  max-width: none;
+  white-space: nowrap;
+}
+
+.imp-preview-table td.imp-cell-bad {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.imp-preview-table tr.imp-row-invalid td {
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+}
+
+.imp-preview-table tr.imp-row-done td {
+  opacity: 0.72;
+}
+
+.imp-preview-table tr.imp-row-done td.imp-cell-status {
+  opacity: 1;
+}
+
+/* --------------------------------------------------------------------------
+   响应式
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .modal.imp-modal {
+    width: 100%;
+  }
+
+  .imp-wizard {
+    gap: 10px;
+  }
+
+  .imp-section {
+    padding: 10px 11px;
+  }
+
+  .imp-drop {
+    padding: 14px 10px;
+  }
+
+  .imp-target-grid > .field {
+    flex-basis: 100%;
+  }
+
+  .imp-mode-row {
+    align-items: flex-start;
+  }
+
+  .imp-foot-status {
+    flex-basis: 100%;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .imp-import-btn {
+    flex: 1 1 auto;
+  }
+}

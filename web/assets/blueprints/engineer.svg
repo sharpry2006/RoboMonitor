@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" fill="none">
+  <defs>
+    <pattern id="g1" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" stroke="#60cdff" stroke-opacity=".075"/></pattern>
+    <pattern id="g2" width="200" height="200" patternUnits="userSpaceOnUse"><path d="M200 0H0V200" stroke="#60cdff" stroke-opacity=".12"/></pattern>
+    <radialGradient id="bg" cx=".5" cy=".48" r=".72"><stop stop-color="#0d2538"/><stop offset="1" stop-color="#06111c"/></radialGradient>
+    <linearGradient id="fill" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#60cdff" stop-opacity=".16"/><stop offset="1" stop-color="#60cdff" stop-opacity=".035"/></linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1l7 4-7 4" stroke="#60cdff" stroke-width="1.5" fill="none"/></marker>
+  </defs>
+  <rect width="1200" height="800" fill="url(#bg)"/>
+  <rect width="1200" height="800" fill="url(#g1)"/>
+  <rect width="1200" height="800" fill="url(#g2)"/>
+  <g stroke="#60cdff" stroke-opacity=".55" stroke-width="1.5"><path d="M40 76V40h36M1124 40h36v36M1160 724v36h-36M76 760H40v-36"/></g>
+  <g font-family="'Cascadia Code','Segoe UI',sans-serif" fill="#8be7ff">
+    <text x="60" y="54" font-size="12" letter-spacing="3" opacity=".75">ROBOMASTER / 2027 SEASON</text>
+    <text x="60" y="98" font-family="'Segoe UI',sans-serif" font-size="32" font-weight="700" fill="#eefbff" letter-spacing="1">ENGINEER · E1</text>
+    <text x="60" y="124" font-size="12" letter-spacing="2" opacity=".65">REFERENCE SCHEMATIC · 工程机器人参考原理图</text>
+    <text x="1140" y="54" text-anchor="end" font-size="12" letter-spacing="2" opacity=".65">SHEET 04 / 05</text>
+    <text x="1140" y="98" text-anchor="end" font-size="14" opacity=".8">6-DOF</text>
+    <text x="1140" y="122" text-anchor="end" font-size="11" opacity=".55">ARM / STORAGE / EXCHANGE</text>
+  </g>
+  <g stroke="#60cdff" stroke-opacity=".28"><path d="M60 170h1080M60 700h1080"/></g>
+  <g stroke="#8be7ff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M378 548h444l32 46v66H346v-66l32-46Z" fill="url(#fill)"/>
+    <path d="M346 600h508M378 548l-22 52M822 548l22 52M420 610v50M780 610v50"/>
+    <path d="M432 660h92l22 36H410l22-36ZM676 660h92l22 36H654l22-36Z" fill="#0a1a28"/>
+    <circle cx="390" cy="678" r="44" fill="#0a1a28"/><circle cx="810" cy="678" r="44" fill="#0a1a28"/>
+    <circle cx="390" cy="678" r="23" stroke-dasharray="6 7"/><circle cx="810" cy="678" r="23" stroke-dasharray="6 7"/>
+    <path d="M366 678h48M786 678h48M390 654v48M810 654v48" opacity=".6"/>
+    <path d="M312 540h56l24 44-28 54h-60l18-56 8-42ZM888 540h-56l-24 44 28 54h60l-18-56-8-42Z" fill="#60cdff" fill-opacity=".10"/>
+    <path d="M368 540h464M340 584h520"/>
+    <path d="M500 440h200v108H500z" fill="url(#fill)"/>
+    <path d="M500 476h200M550 440v108M600 440v108M650 440v108"/>
+    <path d="M520 440l22-30h116l22 30" fill="url(#fill)"/>
+    <circle cx="544" cy="522" r="10"/><circle cx="600" cy="522" r="10" fill="#8be7ff" fill-opacity=".35"/><circle cx="656" cy="522" r="10"/>
+    <path d="M690 440l70-66 44 18-70 66" fill="url(#fill)"/>
+    <path d="M804 392l102-108 38 32-102 108" fill="url(#fill)"/>
+    <circle cx="760" cy="410" r="14"/><circle cx="906" cy="316" r="14"/>
+    <path d="M906 302l36-14M906 330l36 14M930 288l30-14 10 26-22 22M930 344l30 14 10-26-22-22"/>
+    <path d="M736 398l28 12M840 340l24 22" opacity=".55"/>
+    <path d="M430 440V344M414 344h32v-22h-32z"/>
+    <circle cx="430" cy="314" r="9" fill="#8be7ff" filter="url(#glow)"/>
+    <path d="M430 344l-36 28" opacity=".6"/>
+    <path d="M286 640a320 320 0 0 0 0 76" stroke-dasharray="6 8" stroke-opacity=".6"/>
+    <path d="M286 640l-10 16 18 4M286 716l-10-16 18-4" stroke-opacity=".6"/>
+  </g>
+  <g stroke="#60cdff" stroke-width="1.2" stroke-opacity=".75" fill="none">
+    <path d="M824 380l70-122h44"/><path d="M608 438L738 352h44"/><path d="M362 650l-112 24h-46"/><path d="M430 340l-90-64h-58"/>
+  </g>
+  <g font-family="'Segoe UI','Microsoft YaHei',sans-serif" fill="#bfefff" font-size="14">
+    <circle cx="894" cy="258" r="3" fill="#8be7ff"/><text x="944" y="246" font-size="11" fill="#60cdff" opacity=".7">01 / ROBOT ARM</text><text x="944" y="268">机械臂</text>
+    <circle cx="782" cy="352" r="3" fill="#8be7ff"/><text x="836" y="340" font-size="11" fill="#60cdff" opacity=".7">02 / STORAGE</text><text x="836" y="362">矿石收纳仓</text>
+    <circle cx="204" cy="674" r="3" fill="#8be7ff"/><text x="60" y="662" font-size="11" fill="#60cdff" opacity=".7">03 / OMNI BASE</text><text x="60" y="684">全向底盘</text>
+    <circle cx="282" cy="276" r="3" fill="#8be7ff"/><text x="60" y="264" font-size="11" fill="#60cdff" opacity=".7">04 / EXCHANGE</text><text x="60" y="286">兑换 / 救援</text>
+  </g>
+  <g stroke="#60cdff" stroke-width="1" stroke-opacity=".55"><path d="M346 744h508M346 736v16M854 736v16" marker-start="url(#ar)" marker-end="url(#ar)"/></g>
+  <text x="600" y="770" text-anchor="middle" font-family="'Cascadia Code',monospace" font-size="11" fill="#60cdff" opacity=".7">CHASSIS WIDTH 508 mm · NOT TO SCALE</text>
+  <g stroke="#60cdff" stroke-opacity=".3"><path d="M60 160v540M1140 160v540"/></g>
+</svg>

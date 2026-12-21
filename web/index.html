@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#1b1c1f">
+  <meta name="description" content="RoboMaster 战队研发、预算、队员、制造与打印机全流程战情台">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'">
+  <title>RM 战情台 · RoboMaster Progress Hub</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <script src="/js/theme-init.js"></script>
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/layout.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/pages/dashboard.css">
+  <link rel="stylesheet" href="/css/pages/vehicles.css">
+  <link rel="stylesheet" href="/css/pages/maintenance.css">
+  <link rel="stylesheet" href="/css/pages/procurement.css">
+  <link rel="stylesheet" href="/css/pages/import.css">
+  <link rel="stylesheet" href="/css/pages/allinone.css">
+  <link rel="stylesheet" href="/css/pages/appearance.css">
+  <link rel="stylesheet" href="/css/pages/auth.css">
+  <link rel="stylesheet" href="/css/pages/seasons.css">
+  <link rel="stylesheet" href="/css/pages/tasks-lite.css">
+  <link rel="stylesheet" href="/css/pages/display.css">
+  <link rel="stylesheet" href="/css/pages/docs.css">
+  <link rel="stylesheet" href="/css/pages/progress.css">
+  <link rel="stylesheet" href="/css/pages/finance.css">
+  <link rel="stylesheet" href="/css/pages/members.css">
+  <link rel="stylesheet" href="/css/pages/partners.css">
+  <link rel="stylesheet" href="/css/pages/printers.css">
+  <link rel="stylesheet" href="/css/pages/settings.css">
+</head>
+<body>
+  <a class="skip-link" href="#view">跳到主要内容</a>
+  <div id="app" aria-live="off">
+    <div class="boot-splash">
+      <img src="/assets/logo.svg" alt="" width="72" height="72">
+      <div class="boot-brand">RM 战情台</div>
+      <div class="boot-sub">正在装载队伍数据…</div>
+      <div class="boot-bar"><span></span></div>
+    </div>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-stack" role="status" aria-live="polite"></div>
+  <noscript><div class="noscript">需要启用 JavaScript 才能使用 RM 战情台。</div></noscript>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

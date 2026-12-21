@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" fill="none">
+  <defs>
+    <pattern id="g1" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" stroke="#60cdff" stroke-opacity=".075"/></pattern>
+    <pattern id="g2" width="200" height="200" patternUnits="userSpaceOnUse"><path d="M200 0H0V200" stroke="#60cdff" stroke-opacity=".12"/></pattern>
+    <radialGradient id="bg" cx=".5" cy=".48" r=".72"><stop stop-color="#0d2538"/><stop offset="1" stop-color="#06111c"/></radialGradient>
+    <linearGradient id="fill" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#60cdff" stop-opacity=".16"/><stop offset="1" stop-color="#60cdff" stop-opacity=".035"/></linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1l7 4-7 4" stroke="#60cdff" stroke-width="1.5" fill="none"/></marker>
+  </defs>
+  <rect width="1200" height="800" fill="url(#bg)"/>
+  <rect width="1200" height="800" fill="url(#g1)"/>
+  <rect width="1200" height="800" fill="url(#g2)"/>
+  <g stroke="#60cdff" stroke-opacity=".55" stroke-width="1.5"><path d="M40 76V40h36M1124 40h36v36M1160 724v36h-36M76 760H40v-36"/></g>
+  <g font-family="'Cascadia Code','Segoe UI',sans-serif" fill="#8be7ff">
+    <text x="60" y="54" font-size="12" letter-spacing="3" opacity=".75">ROBOMASTER / 2027 SEASON</text>
+    <text x="60" y="98" font-family="'Segoe UI',sans-serif" font-size="32" font-weight="700" fill="#eefbff" letter-spacing="1">SENTRY · S1</text>
+    <text x="60" y="124" font-size="12" letter-spacing="2" opacity=".65">REFERENCE SCHEMATIC · 哨兵机器人参考原理图</text>
+    <text x="1140" y="54" text-anchor="end" font-size="12" letter-spacing="2" opacity=".65">SHEET 03 / 05</text>
+    <text x="1140" y="98" text-anchor="end" font-size="14" opacity=".8">360°</text>
+    <text x="1140" y="122" text-anchor="end" font-size="11" opacity=".55">RAIL BASE / ROTATING TURRET</text>
+  </g>
+  <g stroke="#60cdff" stroke-opacity=".28"><path d="M60 170h1080M60 700h1080"/></g>
+  <g stroke="#8be7ff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M286 650h628v30H286z" fill="url(#fill)"/>
+    <path d="M322 650v-26h84v26M794 650v-26h84v26M310 680v26h580v-26M356 706v18M844 706v18"/>
+    <circle cx="322" cy="700" r="16"/><circle cx="878" cy="700" r="16"/>
+    <path d="M300 680h600" opacity=".5"/>
+    <path d="M540 650V420h120v230z" fill="url(#fill)"/>
+    <path d="M556 650V420M644 650V420M562 590h76M562 544h76M562 498h76"/>
+    <path d="M500 650h200l-28-44H528l-28 44Z" fill="#0a1a28"/>
+    <path d="M478 354h244l30 44v52H448v-52l30-44Z" fill="url(#fill)"/>
+    <path d="M448 398h304M478 354l-24 44M722 354l24 44"/>
+    <circle cx="600" cy="292" r="62"/>
+    <circle cx="600" cy="292" r="38" stroke-dasharray="6 7"/>
+    <path d="M600 230v124M538 292h124" opacity=".4"/>
+    <g transform="rotate(-20 600 292)">
+      <path d="M582 292V164h36v128z" fill="#0a1a28"/>
+      <path d="M572 164h56v-16h-56zM586 210h28M586 246h28" fill="url(#fill)" opacity=".85"/>
+      <path d="M600 148V116" marker-start="url(#ar)" marker-end="url(#ar)"/>
+    </g>
+    <rect x="584" y="316" width="32" height="22" rx="4" fill="#0a1a28"/>
+    <circle cx="600" cy="327" r="6" fill="#8be7ff" filter="url(#glow)"/>
+    <path d="M300 400a300 300 0 0 1 66-132" stroke-dasharray="7 8" opacity=".7"/>
+    <path d="M300 400l6-22 18 12M366 268l-2 22-20-8" stroke-opacity=".7"/>
+  </g>
+  <g stroke="#60cdff" stroke-width="1.2" stroke-opacity=".75" fill="none">
+    <path d="M640 240l190-84h48"/><path d="M730 374l108-40h44"/><path d="M300 668l-104 16h-44"/><path d="M510 470l-104-50h-54"/>
+  </g>
+  <g font-family="'Segoe UI','Microsoft YaHei',sans-serif" fill="#bfefff" font-size="14">
+    <circle cx="882" cy="156" r="3" fill="#8be7ff"/><text x="932" y="144" font-size="11" fill="#60cdff" opacity=".7">01 / TURRET</text><text x="932" y="166">旋转云台</text>
+    <circle cx="882" cy="334" r="3" fill="#8be7ff"/><text x="932" y="322" font-size="11" fill="#60cdff" opacity=".7">02 / LAUNCHER</text><text x="932" y="344">17mm 发射</text>
+    <circle cx="152" cy="684" r="3" fill="#8be7ff"/><text x="60" y="672" font-size="11" fill="#60cdff" opacity=".7">03 / RAIL BASE</text><text x="60" y="694">固定导轨底座</text>
+    <circle cx="352" cy="420" r="3" fill="#8be7ff"/><text x="60" y="408" font-size="11" fill="#60cdff" opacity=".7">04 / AUTO PATROL</text><text x="60" y="430">自动巡航</text>
+  </g>
+  <g stroke="#60cdff" stroke-width="1" stroke-opacity=".55"><path d="M448 744h304M448 736v16M752 736v16" marker-start="url(#ar)" marker-end="url(#ar)"/></g>
+  <text x="600" y="770" text-anchor="middle" font-family="'Cascadia Code',monospace" font-size="11" fill="#60cdff" opacity=".7">TURRET BASE 304 mm · NOT TO SCALE</text>
+  <g stroke="#60cdff" stroke-opacity=".3"><path d="M60 160v540M1140 160v540"/></g>
+</svg>

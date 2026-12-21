@@ -1,0 +1,60 @@
+# RoboMaster Monitor · 同步服务（无界面 server 模式）
+# 使用方式：
+#   cp .env.example .env   # 至少填写 RM_SYNC_TOKEN
+#   docker compose up -d --build
+# 本服务只提供 JSON API，不托管前端页面；前端在 local 模式运行并连接本服务。
+services:
+  rm-sync:
+    build: .
+    image: robomaster-monitor-sync:1.0.0
+    container_name: rm-sync
+    restart: unless-stopped
+    ports:
+      - "${RM_PORT:-8787}:8787"
+    environment:
+      RM_MODE: server
+      RM_DATA_DIR: /data
+      RM_DB_PATH: /data/rmmonitor.sqlite
+      RM_BACKUP_DIR: /data/backups
+      PORT: 8787
+      HOST: 0.0.0.0
+      NODE_ENV: production
+      TZ: Asia/Shanghai
+      RM_TZ: Asia/Shanghai
+      # 同步令牌：必填；未设置时 compose 会直接报错，避免无鉴权暴露到网络。
+      RM_SYNC_TOKEN: "${RM_SYNC_TOKEN:?请在 .env 中设置 RM_SYNC_TOKEN（同步接口令牌）}"
+      # 可选：QQ 机器人查询独立令牌（未设时回退 RM_SYNC_TOKEN）
+      RM_BOT_TOKEN: "${RM_BOT_TOKEN:-}"
+      # 可选：OneBot 11 HTTP API（用于 /api/bot/onebot 回复消息）
+      RM_ONEBOT_API_URL: "${RM_ONEBOT_API_URL:-}"
+      RM_ONEBOT_TOKEN: "${RM_ONEBOT_TOKEN:-}"
+      # 可选：OneBot webhook 鉴权令牌（未设时回退 RM_BOT_TOKEN / RM_SYNC_TOKEN）
+      RM_ONEBOT_WEBHOOK_TOKEN: "${RM_ONEBOT_WEBHOOK_TOKEN:-}"
+      # 备份策略
+      RM_BACKUP_INTERVAL_MIN: "${RM_BACKUP_INTERVAL_MIN:-720}"
+      RM_BACKUP_KEEP: "${RM_BACKUP_KEEP:-14}"
+      RM_LOG_LEVEL: "${RM_LOG_LEVEL:-info}"
+    volumes:
+      - rm_data:/data
+    # 资源受限场景（树莓派 / 小主机 / NAS）友好：限制内存并设置合理的停止宽限期。
+    mem_limit: 256m
+    stop_grace_period: 20s
+    # 日志轮转：避免长时间运行写满磁盘
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  rm_data:

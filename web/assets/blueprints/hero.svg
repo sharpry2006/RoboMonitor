@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" fill="none">
+  <defs>
+    <pattern id="g1" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" stroke="#60cdff" stroke-opacity=".075"/></pattern>
+    <pattern id="g2" width="200" height="200" patternUnits="userSpaceOnUse"><path d="M200 0H0V200" stroke="#60cdff" stroke-opacity=".12"/></pattern>
+    <radialGradient id="bg" cx=".5" cy=".48" r=".72"><stop stop-color="#0d2538"/><stop offset="1" stop-color="#06111c"/></radialGradient>
+    <linearGradient id="fill" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#60cdff" stop-opacity=".16"/><stop offset="1" stop-color="#60cdff" stop-opacity=".035"/></linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1l7 4-7 4" stroke="#60cdff" stroke-width="1.5" fill="none"/></marker>
+  </defs>
+  <rect width="1200" height="800" fill="url(#bg)"/>
+  <rect width="1200" height="800" fill="url(#g1)"/>
+  <rect width="1200" height="800" fill="url(#g2)"/>
+  <g stroke="#60cdff" stroke-opacity=".55" stroke-width="1.5">
+    <path d="M40 76V40h36M1124 40h36v36M1160 724v36h-36M76 760H40v-36"/>
+  </g>
+  <g font-family="'Cascadia Code','Segoe UI',sans-serif" fill="#8be7ff">
+    <text x="60" y="54" font-size="12" letter-spacing="3" opacity=".75">ROBOMASTER / 2027 SEASON</text>
+    <text x="60" y="98" font-family="'Segoe UI',sans-serif" font-size="32" font-weight="700" fill="#eefbff" letter-spacing="1">HERO · H1</text>
+    <text x="60" y="124" font-size="12" letter-spacing="2" opacity=".65">REFERENCE SCHEMATIC · 英雄机器人参考原理图</text>
+    <text x="1140" y="54" text-anchor="end" font-size="12" letter-spacing="2" opacity=".65">SHEET 01 / 05</text>
+    <text x="1140" y="98" text-anchor="end" font-size="14" opacity=".8">Ø 42 mm</text>
+    <text x="1140" y="122" text-anchor="end" font-size="11" opacity=".55">DUAL LAUNCHER / AUTO AIM</text>
+  </g>
+  <g stroke="#60cdff" stroke-opacity=".28">
+    <path d="M60 170h1080M60 700h1080"/>
+  </g>
+  <g stroke="#8be7ff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M392 556h416l38 44v66H354v-66l38-44Z" fill="url(#fill)"/>
+    <path d="M354 606h492M392 556l-24 50M808 556l24 50M430 610v56M770 610v56"/>
+    <path d="M436 676h92l22 34H414l22-34ZM672 676h92l22 34H650l22-34Z" fill="#0a1a28"/>
+    <circle cx="404" cy="676" r="46" fill="#0a1a28"/>
+    <circle cx="796" cy="676" r="46" fill="#0a1a28"/>
+    <circle cx="404" cy="676" r="24" stroke-dasharray="6 7"/>
+    <circle cx="796" cy="676" r="24" stroke-dasharray="6 7"/>
+    <path d="M380 676h48M772 676h48M404 652v48M796 652v48" opacity=".6"/>
+    <path d="M318 540h64l24 42-30 58h-64l16-60 8-40ZM882 540h-64l-24 42 30 58h64l-16-60-8-40Z" fill="#60cdff" fill-opacity=".10"/>
+    <path d="M372 540h456M348 580h504"/>
+    <path d="M492 444h216v112H492z" fill="url(#fill)"/>
+    <path d="M516 444v-24h168v24M528 556v-40M672 556v-40M552 466h96"/>
+    <circle cx="600" cy="496" r="30"/>
+    <path d="M600 466v60M570 496h60" opacity=".45"/>
+    <g transform="rotate(-27 600 496)">
+      <path d="M572 496V300h30v196z" fill="#0a1a28"/>
+      <path d="M628 496V300h30v196z" fill="#0a1a28"/>
+      <path d="M562 300h50v-20h-50zM638 300h50v-20h-50z" fill="url(#fill)"/>
+      <path d="M572 340h30M628 340h30M572 384h30M628 384h30" opacity=".55"/>
+      <path d="M574 274v-36M654 274v-36" marker-start="url(#ar)" marker-end="url(#ar)"/>
+    </g>
+    <path d="M540 444v-26h120v26M560 418l20-30h40l20 30" fill="url(#fill)"/>
+    <path d="M566 410h68M600 388v56" opacity=".5"/>
+    <rect x="584" y="330" width="32" height="22" rx="4" fill="#0a1a28"/>
+    <circle cx="600" cy="341" r="6" fill="#8be7ff" filter="url(#glow)"/>
+  </g>
+  <g stroke="#60cdff" stroke-width="1.2" stroke-opacity=".75" fill="none">
+    <path d="M534 318L320 236h-70"/><path d="M648 354l208-86h52"/><path d="M348 620l-122 34h-42"/><path d="M786 620l114 34h48"/>
+  </g>
+  <g font-family="'Segoe UI','Microsoft YaHei',sans-serif" fill="#bfefff" font-size="14">
+    <circle cx="250" cy="236" r="3" fill="#8be7ff"/><text x="60" y="222" font-size="11" fill="#60cdff" opacity=".7">01 / DUAL LAUNCHER</text><text x="60" y="244">双发射机构</text>
+    <circle cx="856" cy="268" r="3" fill="#8be7ff"/><text x="908" y="256" font-size="11" fill="#60cdff" opacity=".7">02 / AUTO AIM</text><text x="908" y="278">云台自瞄</text>
+    <circle cx="184" cy="654" r="3" fill="#8be7ff"/><text x="60" y="642" font-size="11" fill="#60cdff" opacity=".7">03 / OMNI CHASSIS</text><text x="60" y="664">全向底盘</text>
+    <circle cx="900" cy="654" r="3" fill="#8be7ff"/><text x="948" y="642" font-size="11" fill="#60cdff" opacity=".7">04 / AMMO FEED</text><text x="948" y="664">42mm 供弹</text>
+  </g>
+  <g stroke="#60cdff" stroke-width="1" stroke-opacity=".55">
+    <path d="M354 744h492M354 736v16M846 736v16" marker-start="url(#ar)" marker-end="url(#ar)"/>
+  </g>
+  <text x="600" y="770" text-anchor="middle" font-family="'Cascadia Code',monospace" font-size="11" fill="#60cdff" opacity=".7">CHASSIS WIDTH 492 mm · NOT TO SCALE</text>
+  <g stroke="#60cdff" stroke-opacity=".3"><path d="M60 160v540M1140 160v540"/></g>
+</svg>

@@ -1,0 +1,40 @@
+# 运行 server 镜像只需要 package.json 与 src/；以下内容均不进入构建上下文
+.git
+.vibeboss-memory
+.gitignore
+.gitattributes
+.env
+.env.*
+!.env.example
+node_modules
+npm-debug.log
+*.log
+
+# 前端与本地静态资源（server 模式不托管前端）
+web
+integrations
+screenshots
+docs
+*.md
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.svg
+
+# 本地数据与备份（运行时使用 /data 命名卷）
+data
+backups
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# 测试与部署辅助文件
+tests
+scripts
+docker-compose.yml
+coverage
+.nyc_output
+.DS_Store
+Thumbs.db

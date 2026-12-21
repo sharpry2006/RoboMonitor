@@ -1,0 +1,2432 @@
+/**
+ * 设置 · RoboMaster Monitor
+ * ---------------------------------------------------------------------------
+ * 本地设置（localSettings）只保存在这台电脑，不进入同步集合与 /api/export。
+ * 队伍信息（settings/team）是业务记录，通过 forms.openRecordForm 编辑并参与同步。
+ *
+ * 写作用域：仅本文件与 web/css/pages/settings.css。
+ */
+
+import { api } from '../api.js';
+import { icon } from '../icons.js';
+import { openRecordForm } from '../forms.js';
+import { listBackups, saveLocalSettings, syncNow, updateLocalSettings } from '../store.js';
+import {
+  confirmDialog, copyText, emptyHTML, openModal, pageHead, ringHTML, toast,
+} from '../ui.js';
+import {
+  MAX_PRESETS, MAX_WIDGETS_PER_PRESET, NATIVE_WIDGET_META, SOURCE_REGISTRY, VALID_SPANS,
+  WIDGET_TYPES, createDefaultLayout, loadDashboardLayout, normalizeDashboardLayout,
+  writeDashboardCache,
+} from '../dashboard-layout.js';
+import {
+  clamp, escapeHTML, fmtDateTime, fmtTime, formatBytes, num, relativeTime, uid,
+} from '../utils.js';
+
+/* --------------------------------------------------------------------------
+   Constants
+   -------------------------------------------------------------------------- */
+
+const THEME_OPTIONS = [
+  { value: 'system', label: '跟随系统', iconName: 'monitor' },
+  { value: 'light', label: '浅色', iconName: 'sun' },
+  { value: 'dark', label: '深色', iconName: 'moon' },
+];
+const THEME_LABELS = { system: '跟随系统', light: '浅色', dark: '深色' };
+
+const SECTION_LIST = [
+  { id: 'set-team', key: 'team', label: '队伍信息', iconName: 'flag' },
+  { id: 'set-theme', key: 'theme', label: '外观主题', iconName: 'sparkles' },
+  { id: 'set-dashboard', key: 'dashboard', label: '看板与组件', iconName: 'dashboard' },
+  { id: 'set-sync', key: 'sync', label: '数据同步', iconName: 'cloud' },
+  { id: 'set-launch', key: 'launch', label: '快捷启动', iconName: 'rocket' },
+  { id: 'set-bambu', key: 'bambu', label: 'Bambu 数据', iconName: 'printer' },
+  { id: 'set-bot', key: 'bot', label: 'QQ 机器人', iconName: 'send' },
+  { id: 'set-backup', key: 'backup', label: '备份与导出', iconName: 'database' },
+  { id: 'set-docker', key: 'docker', label: 'Docker 部署', iconName: 'server' },
+];
+
+const BOT_COMMANDS = [
+  { cmd: '/rm 进度', desc: '队伍总进度与各组概览' },
+  { cmd: '/rm 车辆', desc: '各车阶段与四维进度' },
+  { cmd: '/rm 财务', desc: '预算执行、报销与流水' },
+  { cmd: '/rm 打印', desc: '打印机状态与打印统计' },
+  { cmd: '/rm 队员', desc: '队员任务与平均进度' },
+  { cmd: '/rm 项目', desc: '额外项目与花费' },
+  { cmd: '/rm 赞助', desc: '赞助到账与洽谈情况' },
+  { cmd: '/rm 加工', desc: '加工商评分与订单' },
+  { cmd: '/rm 帮助', desc: '全部指令与触发词' },
+];
+const BOT_TRY = ['/rm 打印', '/rm 进度', '/rm 财务', '/rm 帮助'];
+const DEFAULT_BOT_TEXT = '/rm 打印';
+
+const SOURCE_LABELS = {
+  settings: '自定义路径',
+  env: '环境变量',
+  detected: '自动探测',
+  missing: '未找到',
+};
+
+const SYNC_BADGE_TONE = {
+  idle: 'neutral', running: 'accent', error: 'danger', ok: 'success', pending: 'warning',
+};
+
+const NODE_SERVER_CMD = 'RM_SYNC_TOKEN=<你的同步令牌> node src/server.mjs --mode=server';
+const DOCKER_CMD = 'cp .env.example .env && docker compose up -d --build';
+const COMPOSE_SNIPPET = [
+  'cp .env.example .env   # 至少填写 RM_SYNC_TOKEN',
+  'docker compose up -d --build',
+  'docker compose logs -f rm-sync',
+].join('\n');
+const SERVER_CONFIG_SNIPPET = [
+  '# RoboMaster Monitor · server 模式配置示例（占位令牌，请替换为足够长的随机字符串）',
+  '',
+  '# 方式一：Node 直接运行（默认监听 0.0.0.0:8787，不托管前端界面）',
+  'RM_SYNC_TOKEN=<你的同步令牌> node src/server.mjs --mode=server',
+  '',
+  '# 方式二：Docker Compose',
+  'cp .env.example .env',
+  '# 编辑 .env，至少设置 RM_SYNC_TOKEN；按需修改 RM_PORT 与备份参数',
+  'docker compose up -d --build',
+  '',
+  '# .env 关键变量（完整说明见仓库根目录 .env.example）',
+  'RM_SYNC_TOKEN=<你的同步令牌>',
+  'RM_PORT=8787',
+  'RM_BACKUP_INTERVAL_MIN=720',
+  'RM_BACKUP_KEEP=14',
+  '# 可选：OneBot 11 回发与上报鉴权 / 官方机器人查询令牌',
+  'RM_BOT_TOKEN=',
+  'RM_ONEBOT_API_URL=',
+  'RM_ONEBOT_TOKEN=',
+  'RM_ONEBOT_WEBHOOK_TOKEN=',
+  '',
+  '# 回到本机界面：设置 → 数据同步',
+  '# 同步服务器地址：http://<服务器 IP>:8787',
+  '# 同步令牌：与上面的 RM_SYNC_TOKEN 保持一致',
+].join('\n');
+
+/* --------------------------------------------------------------------------
+   Module state — survives store refreshData re-renders (preserveScroll)
+   -------------------------------------------------------------------------- */
+
+const ui = {
+  draft: {},                 // field key -> string ('1'/'0' for switches, never logged)
+  activeSection: 'set-team',
+  quickstartOpen: null,      // null = auto (open when sync is not configured)
+  webhookBase: null,         // null = follow saved syncServerUrl / location.origin
+  focus: null,               // { key, start, end } used to restore input focus after re-render
+  themeBusy: false,
+  bot: { text: DEFAULT_BOT_TEXT, reply: '', intent: '', at: null, error: '', loading: false, hasRun: false },
+  backups: null,             // null = not loaded yet
+  backupsLoading: false,
+  backupsError: '',
+  search: '',                // settings section search query
+  saved: {},                 // key -> { message, tone, at } inline save status
+  dashboardBusy: false,
+};
+let liveRoot = null;
+let backupsSeq = 0;
+
+/* --------------------------------------------------------------------------
+   Small helpers
+   -------------------------------------------------------------------------- */
+
+function isHttpUrl(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return false;
+  try {
+    const parsed = new URL(text);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch (_) {
+    return false;
+  }
+}
+
+function hasDraft(key) {
+  return Object.prototype.hasOwnProperty.call(ui.draft, key);
+}
+
+function draftText(key, saved) {
+  return hasDraft(key) ? String(ui.draft[key]) : String(saved ?? '');
+}
+
+function draftChecked(key, savedBool) {
+  if (!hasDraft(key)) return Boolean(savedBool);
+  return ui.draft[key] === '1';
+}
+
+function clearDraftPrefix(prefix) {
+  const head = `${prefix}.`;
+  for (const key of Object.keys(ui.draft)) {
+    if (key.startsWith(head)) delete ui.draft[key];
+  }
+}
+
+function saveStatusText(entry) {
+  if (!entry) return '';
+  const iconName = entry.tone === 'danger' || entry.tone === 'warning' ? 'alert' : 'checkCircle';
+  return `${icon(iconName, 11)}${escapeHTML(entry.message)} · ${escapeHTML(fmtTime(new Date(entry.at)))}`;
+}
+
+function saveStatusHTML(key) {
+  const entry = ui.saved[key];
+  return `<span class="badge ${entry?.tone || 'success'}" data-save-status="${escapeHTML(key)}" role="status" aria-live="polite"${entry ? '' : ' hidden'}>${entry ? saveStatusText(entry) : ''}</span>`;
+}
+
+function markSaved(key, message, tone = 'success') {
+  const entry = { message: String(message || '已保存'), tone, at: Date.now() };
+  ui.saved[key] = entry;
+  const root = liveRoot;
+  if (!root || !root.isConnected) return;
+  root.querySelectorAll(`[data-save-status="${key}"]`).forEach((el) => {
+    el.hidden = false;
+    el.className = `badge ${tone}`;
+    el.innerHTML = saveStatusText(entry);
+  });
+}
+
+function highlightSettingsText(raw, query) {
+  const text = String(raw ?? '');
+  const needle = String(query ?? '').trim();
+  if (!needle) return escapeHTML(text);
+  const lower = text.toLowerCase();
+  const target = needle.toLowerCase();
+  let out = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const idx = lower.indexOf(target, pos);
+    if (idx < 0) {
+      out += escapeHTML(text.slice(pos));
+      break;
+    }
+    out += escapeHTML(text.slice(pos, idx));
+    out += `<mark style="background:var(--accent-soft);color:var(--accent);padding:0 2px;border-radius:3px">${escapeHTML(text.slice(idx, idx + target.length))}</mark>`;
+    pos = idx + target.length;
+  }
+  return out;
+}
+
+function applySettingsSearch(root, rawQuery) {
+  if (!root || !root.isConnected) return;
+  const query = String(rawQuery ?? '').trim();
+  const needle = query.toLowerCase();
+  const sections = Array.from(root.querySelectorAll('[data-set-section]'));
+  let matched = 0;
+  for (const section of sections) {
+    const title = section.querySelector('.set-sec-title');
+    const sub = section.querySelector('.set-sec-sub');
+    if (!title || !sub) continue;
+    if (title.dataset.rawTitle === undefined) title.dataset.rawTitle = title.textContent || '';
+    if (sub.dataset.rawSub === undefined) sub.dataset.rawSub = sub.textContent || '';
+    const rawTitle = title.dataset.rawTitle;
+    const rawSub = sub.dataset.rawSub;
+    const hit = !needle || `${rawTitle} ${rawSub}`.toLowerCase().includes(needle);
+    section.hidden = !hit;
+    if (hit) matched += 1;
+    title.innerHTML = highlightSettingsText(rawTitle, query);
+    sub.innerHTML = highlightSettingsText(rawSub, query);
+  }
+  root.querySelectorAll('[data-set-jump]').forEach((btn) => {
+    const target = root.querySelector(`[data-set-section="${btn.dataset.setJump}"]`);
+    btn.hidden = Boolean(target?.hidden);
+  });
+  const countEl = root.querySelector('[data-set-search-count]');
+  if (countEl) countEl.textContent = needle ? `匹配 ${matched} / ${sections.length} 个分区` : `共 ${sections.length} 个分区`;
+  const clearBtn = root.querySelector('[data-set-search-clear]');
+  if (clearBtn) clearBtn.hidden = !needle;
+  const emptyEl = root.querySelector('[data-set-search-empty]');
+  if (emptyEl) emptyEl.hidden = !needle || matched > 0;
+}
+
+function dataDirOf(backupsDir) {
+  const text = String(backupsDir || '').trim();
+  if (!text) return '';
+  return text.replace(/[\\/]backups[\\/]?$/i, '') || text;
+}
+
+function syncStateOf(sync, configured) {
+  if (!configured) {
+    return {
+      tone: 'idle', badge: '未配置', iconName: 'database', title: '未配置同步服务器',
+      desc: '当前仅在本机使用，数据不会离开这台电脑。填写左侧地址即可开启多端同步。',
+    };
+  }
+  if (sync.running) {
+    return {
+      tone: 'running', badge: '同步中', iconName: 'sync', title: '正在同步…',
+      desc: '正在推送本地变更并拉取远端更新，完成后状态会自动刷新。',
+    };
+  }
+  if (sync.lastError) {
+    return {
+      tone: 'error', badge: '同步异常', iconName: 'alert', title: '最近一次同步未完成',
+      desc: '请检查服务器地址、令牌与网络连通性；下方为服务端脱敏后的错误信息。',
+    };
+  }
+  if (sync.lastSyncAt) {
+    return {
+      tone: 'ok', badge: '已同步', iconName: 'cloudCheck', title: '本地与服务器已对齐',
+      desc: sync.enabled === false
+        ? '自动同步已关闭，仅在点击“立即同步”时执行。'
+        : '数据已同步，之后会按设定间隔在后台检查并交换更新。',
+    };
+  }
+  return {
+    tone: 'pending', badge: '待同步', iconName: 'cloud', title: '已配置，等待首次同步',
+    desc: sync.enabled === false
+      ? '自动同步已关闭；点击“立即同步”手动执行。'
+      : '首次同步尚未完成，可点击“立即同步”立即开始。',
+  };
+}
+
+function navDots(ctx) {
+  const status = ctx.status || {};
+  const settings = ctx.localSettings || {};
+  const sync = status.sync || {};
+  const launch = status.launch || {};
+  const printers = status.printers || {};
+  const bot = status.bot || {};
+  const dots = {};
+  const configured = Boolean(String(settings.syncServerUrl || '').trim());
+  if (configured) {
+    dots.sync = sync.lastError ? 'error' : sync.running ? 'accent' : (sync.lastSyncAt ? 'ok' : 'warn');
+  }
+  const foundApps = [launch.solidworks?.found, launch.bambustudio?.found].filter(Boolean).length;
+  if (foundApps === 2) dots.launch = 'ok';
+  else if (foundApps === 1) dots.launch = 'warn';
+  if (printers.lastError) dots.bambu = 'error';
+  else if (printers.csvExists) dots.bambu = 'ok';
+  if (bot.queryEnabled === false) dots.bot = 'error';
+  else if (bot.onebot) dots.bot = 'ok';
+  if ((status.backups?.latest || []).length) dots.backup = 'ok';
+  return dots;
+}
+
+function webhookRawInput(settings) {
+  if (ui.webhookBase !== null) return ui.webhookBase;
+  return String(settings?.syncServerUrl || '').trim() || location.origin;
+}
+
+function webhookBaseOf(settings) {
+  const raw = String(webhookRawInput(settings) ?? '').trim();
+  const stripped = raw.replace(/\/+$/, '');
+  if (!stripped) return { base: location.origin, valid: true };
+  if (!isHttpUrl(stripped)) return { base: location.origin, valid: false };
+  return { base: stripped, valid: true };
+}
+
+/* --------------------------------------------------------------------------
+   Static HTML builders
+   -------------------------------------------------------------------------- */
+
+function sectionHeadHTML(iconName, title, sub, side = '') {
+  return `<header class="set-sec-head">
+    <span class="set-sec-ico">${icon(iconName, 18)}</span>
+    <div class="set-sec-head-main">
+      <h2 class="set-sec-title">${escapeHTML(title)}</h2>
+      <p class="set-sec-sub">${escapeHTML(sub)}</p>
+    </div>
+    ${side ? `<div class="set-sec-side">${side}</div>` : ''}
+  </header>`;
+}
+
+function overviewHTML(ctx) {
+  const settings = ctx.localSettings || {};
+  const status = ctx.status || {};
+  const sync = status.sync || {};
+  const backups = status.backups || {};
+  const latest = Array.isArray(backups.latest) ? backups.latest[0] : null;
+  const configured = Boolean(String(settings.syncServerUrl || '').trim());
+  const state = syncStateOf(sync, configured);
+  const syncTone = SYNC_BADGE_TONE[state.tone] || 'neutral';
+  const mode = ctx.state?.mode || 'local';
+  const version = ctx.state?.version || '1.0.0';
+  const dataDir = dataDirOf(backups.dir);
+  const syncSub = configured
+    ? (sync.running ? '正在同步…' : (sync.lastSyncAt
+      ? `最近同步 ${fmtDateTime(sync.lastSyncAt, { year: true })}`
+      : (sync.enabled === false ? '自动同步已关闭' : '等待首次同步')))
+    : '仅本机使用 · 不连接服务器';
+  const backupValue = latest ? relativeTime(latest.createdAt) : '尚无备份';
+  const backupSub = latest
+    ? `${fmtDateTime(latest.createdAt, { year: true })} · ${formatBytes(latest.bytes)}`
+    : '可在“备份与导出”中立即创建';
+  const iconTone = ['accent', 'success', 'danger', 'warning'].includes(syncTone) ? syncTone : '';
+  return `<section class="card set-overview" aria-label="本机状态摘要">
+    <div class="set-ov-item">
+      <span class="set-ov-ico accent">${icon('shield', 17)}</span>
+      <div class="set-ov-main">
+        <div class="set-ov-label">运行模式</div>
+        <div class="set-ov-value"><span class="set-ov-strong">${mode === 'local' ? '本地模式' : '服务模式'}</span><span class="badge sm neutral">v${escapeHTML(version)}</span></div>
+        <div class="set-ov-sub">界面渲染、数据库与快捷启动均在本机</div>
+      </div>
+    </div>
+    <div class="set-ov-item">
+      <span class="set-ov-ico ${iconTone}">${icon(state.iconName, 17, state.tone === 'running' ? 'set-spin' : '')}</span>
+      <div class="set-ov-main">
+        <div class="set-ov-label">数据同步</div>
+        <div class="set-ov-value"><span class="badge ${syncTone} set-ov-badge">${escapeHTML(state.badge)}</span></div>
+        <div class="set-ov-sub" title="${escapeHTML(syncSub)}">${escapeHTML(syncSub)}</div>
+      </div>
+    </div>
+    <div class="set-ov-item">
+      <span class="set-ov-ico violet">${icon('database', 17)}</span>
+      <div class="set-ov-main">
+        <div class="set-ov-label">最近备份</div>
+        <div class="set-ov-value"><span class="set-ov-strong">${escapeHTML(backupValue)}</span></div>
+        <div class="set-ov-sub" title="${escapeHTML(backupSub)}">${escapeHTML(backupSub)}</div>
+      </div>
+    </div>
+    <div class="set-ov-item set-ov-item-dir">
+      <span class="set-ov-ico">${icon('hardDrive', 17)}</span>
+      <div class="set-ov-main">
+        <div class="set-ov-label">数据目录</div>
+        <div class="set-ov-value set-ov-path mono" title="${escapeHTML(dataDir || '')}">${escapeHTML(dataDir || '—')}</div>
+        <div class="set-ov-sub">SQLite 数据库与 backups/ 备份均在此</div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function searchBarHTML() {
+  return `<div class="toolbar set-search-bar" role="search" aria-label="搜索设置分区">
+    <div class="search-field" style="flex:1 1 280px;max-width:460px">
+      ${icon('search', 15)}
+      <input class="input" id="set-section-search" type="search" value="${escapeHTML(ui.search)}" placeholder="搜索设置分区，如：主题、同步、看板、备份…" aria-label="搜索设置分区" autocomplete="off" spellcheck="false">
+    </div>
+    <span class="dim tiny" data-set-search-count aria-live="polite"></span>
+    <button type="button" class="btn ghost sm" data-set-search-clear ${ui.search.trim() ? '' : 'hidden'}>${icon('close', 12)}清空搜索</button>
+    <span class="set-foot-hint" style="margin-left:auto">${icon('info', 12)}按分区标题与说明实时筛选并高亮</span>
+  </div>
+  <div class="notice" data-set-search-empty hidden style="margin-bottom:12px">${icon('search', 15)}<div><strong>没有匹配的设置分区</strong><div class="dim tiny">试试更短的关键词，或点击“清空搜索”。</div></div></div>`;
+}
+
+function subnavHTML(ctx) {
+  const dots = navDots(ctx);
+  return `<aside class="set-side" aria-label="设置分区导航">
+    <div class="set-side-card">
+      <div class="set-side-title">设置分区</div>
+      <nav class="set-side-nav" aria-label="页面内分区">
+        ${SECTION_LIST.map((sec) => {
+          const active = ui.activeSection === sec.id;
+          const dot = dots[sec.key];
+          return `<button type="button" class="set-nav-btn${active ? ' active' : ''}" data-set-jump="${sec.id}"${active ? ' aria-current="true"' : ''}>
+            <span class="set-nav-ico">${icon(sec.iconName, 16)}</span>
+            <span class="set-nav-label">${escapeHTML(sec.label)}</span>
+            <span class="set-nav-dot${dot ? ` ${dot}` : ''}" aria-hidden="true"></span>
+          </button>`;
+        }).join('')}
+      </nav>
+      <div class="set-side-note">
+        <span class="set-side-note-ico">${icon('lock', 14)}</span>
+        <div><strong>本地优先</strong><span>设置只保存在这台电脑，不进入同步集合与导出 JSON。</span></div>
+      </div>
+    </div>
+  </aside>`;
+}
+
+function teamSectionHTML(ctx) {
+  const team = ctx.summary?.team || {};
+  const teamName = team.teamName || 'RoboMaster 战队';
+  const season = team.season || '未设置赛季';
+  const goal = team.goal || '';
+  const motto = team.motto || '';
+  const operations = clamp(num(team.operations));
+  const overall = clamp(num(team.overall));
+  const groups = [
+    { label: '机械', value: clamp(num(team.groups?.mechanical)), tone: 'mechanical' },
+    { label: '电控', value: clamp(num(team.groups?.electrical)), tone: 'electrical' },
+    { label: '算法', value: clamp(num(team.groups?.algorithm)), tone: 'algorithm' },
+    { label: '硬件', value: clamp(num(team.groups?.hardware)), tone: 'hardware' },
+    { label: '运营', value: operations, tone: 'operations' },
+  ];
+  return `<section class="set-sec" id="set-team" data-set-section="set-team">
+    ${sectionHeadHTML('flag', '队伍信息', '展示当前战队档案与进度口径；修改后会立即生效并进入同步队列，影响总览与进度页。', '<span class="badge accent">业务记录 · 参与同步</span>')}
+    <div class="card pad set-team-card">
+      <div class="set-team-top">
+        <div class="set-team-ident">
+          <span class="set-team-crest">${icon('flag', 23)}</span>
+          <div class="set-team-info">
+            <div class="set-team-name-row">
+              <h3 class="set-team-name">${escapeHTML(teamName)}</h3>
+              <span class="badge accent">${icon('calendar', 11)}${escapeHTML(season)}</span>
+            </div>
+            <div class="set-team-meta">
+              <span class="set-team-goal">${icon('target', 13)}<span class="dim">赛季目标</span><strong>${escapeHTML(goal || '未设置')}</strong></span>
+            </div>
+          </div>
+        </div>
+        <div class="set-team-actions">
+          <button type="button" class="btn primary" data-edit-team>${icon('edit', 14)}编辑队伍信息</button>
+          <span class="set-team-scope">${icon('cloud', 12)}settings/team · 参与同步</span>
+        </div>
+      </div>
+      ${motto
+    ? `<blockquote class="set-team-motto"><span class="set-team-motto-mark" aria-hidden="true">“</span><span>${escapeHTML(motto)}</span><span class="set-team-motto-mark" aria-hidden="true">”</span></blockquote>`
+    : `<div class="set-team-motto is-empty">${icon('edit', 13)}<span>还没有战队口号，点击“编辑队伍信息”写下一句。</span></div>`}
+      <div class="set-team-insight">
+        <div class="set-team-ring">${ringHTML(overall, {
+    size: 92, stroke: 8, label: '队伍总进度', ariaLabel: `队伍总进度 ${overall}%`,
+  })}</div>
+        <div class="set-team-insight-main">
+          <div class="set-team-insight-title">${icon('info', 14)}运营进度如何影响总进度？</div>
+          <p class="set-team-insight-desc">队伍总进度 = 机械、电控、算法、硬件四个车辆组与“运营”五组进度等权平均。“运营”这一组就取队伍运营进度 <strong>${operations}%</strong>，占整体 <strong>1/5</strong>；当前队伍总进度为 <strong>${overall}%</strong>。</p>
+          <div class="set-group-bars" aria-label="五组进度">
+            ${groups.map((group) => `<div class="set-group">
+              <div class="set-group-meta"><span>${escapeHTML(group.label)}</span><strong>${group.value}<small>%</small></strong></div>
+              <div class="progress thin ${group.tone}" role="img" aria-label="${escapeHTML(group.label)}进度 ${group.value}%"><i style="width:${group.value}%"></i></div>
+            </div>`).join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function themeSectionHTML(ctx) {
+  const settings = ctx.localSettings || {};
+  const theme = THEME_OPTIONS.some((item) => item.value === settings.theme) ? settings.theme : 'system';
+  const resolved = document.documentElement.dataset.theme === 'dark' ? '深色' : '浅色';
+  const resolvedText = `当前渲染：<strong>${resolved}</strong>${theme === 'system' ? ' · 跟随系统外观' : ` · 已固定为${escapeHTML(THEME_LABELS[theme] || theme)}`}`;
+  return `<section class="set-sec" id="set-theme" data-set-section="set-theme">
+    ${sectionHeadHTML('sparkles', '外观主题', '参考 Magpie / WinUI 3 的分层表面与扁平标签化界面：五级表面、扁平卡片与 Fluent 控件，支持跟随系统或固定浅色 / 深色。', '<span class="badge neutral">仅本机保存</span>')}
+    <div class="card pad set-theme-card">
+      <div class="set-theme-copy">
+        <span class="set-theme-visual" aria-hidden="true">${icon('sparkles', 18)}</span>
+        <div>
+          <div class="card-title">${icon('layers', 16)}Magpie / WinUI 3 分层界面</div>
+          <div class="card-sub set-theme-sub">参考 Magpie / WinUI 3 的分层表面与扁平标签化界面：以五级表面、统一圆角与扁平标签组织信息；切换主题即时生效，并写入本机 <code>localSettings.theme</code>。该偏好不随同步集合下发，换一台设备可重新选择。</div>
+        </div>
+      </div>
+      <div class="set-theme-pick">
+        <div class="segmented set-seg" role="radiogroup" aria-label="外观主题">
+          ${THEME_OPTIONS.map((opt) => `<button type="button" class="seg-btn${theme === opt.value ? ' active' : ''}" role="radio" aria-checked="${theme === opt.value}" data-theme-pick="${opt.value}">${icon(opt.iconName, 14)}${escapeHTML(opt.label)}</button>`).join('')}
+        </div>
+        <div class="set-theme-resolved" data-theme-resolved aria-live="polite">${resolvedText}</div>
+        ${saveStatusHTML('theme')}
+      </div>
+    </div>
+  </section>`;
+}
+
+function syncFormHTML(ctx) {
+  const settings = ctx.localSettings || {};
+  const configured = Boolean(String(settings.syncServerUrl || '').trim());
+  const savedUrl = String(settings.syncServerUrl ?? '');
+  const savedToken = String(settings.syncToken ?? '');
+  const rawInterval = Number(settings.syncIntervalSec);
+  const savedInterval = Number.isInteger(rawInterval) && rawInterval >= 5 && rawInterval <= 86400
+    ? String(rawInterval) : '20';
+  const savedAuto = settings.autoSync !== false;
+  const urlVal = draftText('sync.syncServerUrl', savedUrl);
+  const tokenVal = draftText('sync.syncToken', savedToken);
+  const intervalVal = draftText('sync.syncIntervalSec', savedInterval);
+  const autoChecked = draftChecked('sync.autoSync', savedAuto);
+  const tokenSaved = savedToken.trim() !== '';
+  return `<form class="card pad set-form set-sync-form" data-form="sync" novalidate autocomplete="off">
+    <div class="card-head">
+      <div>
+        <div class="card-title">${icon('server', 16)}同步服务器</div>
+        <div class="card-sub">填写运行 server 模式或 Docker 同步服务的那台设备的地址与令牌；保存后同步定时器立即按新配置重启。</div>
+      </div>
+      <span class="badge ${configured ? 'success' : 'neutral'}">${configured ? '已配置' : '未配置'}</span>
+    </div>
+    <div class="set-field-stack">
+      <div class="field" data-field="syncServerUrl">
+        <label class="field-label" for="set-sync-url"><span>同步服务器地址</span><span class="hint">http(s) URL · 留空则仅本机使用</span></label>
+        <div class="set-input-lead">${icon('link', 15)}<input class="input mono" type="url" id="set-sync-url" data-draft="sync.syncServerUrl" data-saved="${escapeHTML(savedUrl)}" value="${escapeHTML(urlVal)}" placeholder="http://192.168.1.10:8787" spellcheck="false" autocomplete="off" inputmode="url"></div>
+        <div class="field-error">请输入以 http:// 或 https:// 开头的完整地址，或留空停用同步。</div>
+      </div>
+      <div class="field" data-field="syncToken">
+        <label class="field-label" for="set-sync-token"><span>同步令牌</span><span class="hint">${tokenSaved ? '已保存 · 仅本机可见' : '与服务器 RM_SYNC_TOKEN 保持一致'}</span></label>
+        <div class="set-secret">
+          <input class="input mono" type="password" id="set-sync-token" data-draft="sync.syncToken" data-saved="${escapeHTML(savedToken)}" value="${escapeHTML(tokenVal)}" placeholder="填写服务端 RM_SYNC_TOKEN 对应的令牌" autocomplete="new-password" spellcheck="false">
+          <button type="button" class="icon-btn set-secret-toggle" data-toggle-secret="set-sync-token" aria-label="显示令牌" aria-pressed="false" title="显示令牌">${icon('eye', 16)}</button>
+        </div>
+        <div class="field-error">同步令牌不能超过 4096 个字符。</div>
+      </div>
+    </div>
+    <div class="set-schedule">
+      <div class="field" data-field="syncIntervalSec">
+        <label class="field-label" for="set-sync-interval"><span>同步间隔</span><span class="hint">秒 · 最小 5</span></label>
+        <div class="set-unit-input">
+          <input class="input" type="number" id="set-sync-interval" data-draft="sync.syncIntervalSec" data-saved="${escapeHTML(savedInterval)}" value="${escapeHTML(intervalVal)}" min="5" max="86400" step="1" inputmode="numeric" placeholder="20">
+          <span class="set-unit-suffix">秒</span>
+        </div>
+        <div class="field-error">请输入 5–86400 之间的整数秒数（默认 20）。</div>
+      </div>
+      <div class="field" data-field="autoSync">
+        <label class="field-label" for="set-sync-auto"><span>自动同步</span><span class="hint">关闭后仅手动同步</span></label>
+        <label class="set-toggle-inline" for="set-sync-auto">
+          <span class="set-toggle-inline-state" data-switch-state data-on="已开启 · 按间隔同步" data-off="已关闭 · 仅手动同步">${autoChecked ? '已开启 · 按间隔同步' : '已关闭 · 仅手动同步'}</span>
+          <span class="switch"><input type="checkbox" id="set-sync-auto" data-draft="sync.autoSync" data-saved="${savedAuto ? '1' : '0'}" ${autoChecked ? 'checked' : ''}><span class="switch-track"></span></span>
+        </label>
+      </div>
+    </div>
+    <div class="set-form-foot">
+      <div class="row wrap">
+        <div class="set-dirty" data-dirty-note hidden>${icon('edit', 13)}有未保存的修改</div>
+        ${saveStatusHTML('sync')}
+      </div>
+      <div class="set-form-actions">
+        <button type="button" class="btn ghost" data-discard="sync" hidden>放弃修改</button>
+        <button type="submit" class="btn primary">${icon('save', 15)}保存同步配置</button>
+      </div>
+    </div>
+    <div class="set-form-hint">${icon('lock', 12)}<span>地址与令牌只保存在本机 <code>localSettings</code>，不会进入同步集合、导出 JSON 或日志；保存后同步定时器会立即按新配置重启。</span></div>
+  </form>`;
+}
+
+function syncStatusHTML(ctx, state, configured, autoSync) {
+  const settings = ctx.localSettings || {};
+  const sync = ctx.status?.sync || {};
+  const lastError = String(sync.lastError || '').trim();
+  const lastSyncAt = sync.lastSyncAt || null;
+  const pending = Math.max(0, Math.round(num(sync.pending)));
+  const pushed = Math.max(0, Math.round(num(sync.pushed)));
+  const pulled = Math.max(0, Math.round(num(sync.pulled)));
+  const serverUrl = String(settings.syncServerUrl || '').trim();
+  const rawInterval = Number(settings.syncIntervalSec);
+  const interval = Number.isInteger(rawInterval) && rawInterval >= 5 ? rawInterval : 20;
+  const badgeTone = SYNC_BADGE_TONE[state.tone] || 'neutral';
+  const spinning = state.tone === 'running';
+  return `<div class="card pad set-sync-state tone-${state.tone}" data-sync-state="${state.tone}">
+    <div class="set-sync-head">
+      <span class="set-state-ico">${icon(state.iconName, 22, spinning ? 'set-spin' : '')}</span>
+      <div class="set-state-copy">
+        <div class="set-state-over">同步状态</div>
+        <div class="set-state-title">${escapeHTML(state.title)}</div>
+        <div class="set-state-desc">${escapeHTML(state.desc)}</div>
+      </div>
+      <span class="badge ${badgeTone} set-state-badge">${escapeHTML(state.badge)}</span>
+    </div>
+    <div class="set-stat-row">
+      <div class="set-stat"><span class="set-stat-label">待推送</span><span class="set-stat-value">${pending}<small> 条</small></span></div>
+      <div class="set-stat"><span class="set-stat-label">上次推送</span><span class="set-stat-value">${pushed}<small> 条</small></span></div>
+      <div class="set-stat"><span class="set-stat-label">上次拉取</span><span class="set-stat-value">${pulled}<small> 条</small></span></div>
+    </div>
+    <dl class="set-kv">
+      <div><dt>最近同步</dt><dd>${lastSyncAt ? `${escapeHTML(fmtDateTime(lastSyncAt, { year: true }))}<span class="set-kv-soft"> · ${escapeHTML(relativeTime(lastSyncAt))}</span>` : '<span class="set-kv-soft">尚未同步</span>'}</dd></div>
+      <div><dt>同步间隔</dt><dd>${autoSync ? `每 ${interval} 秒自动同步` : '自动同步已关闭'}</dd></div>
+      <div><dt>服务器</dt><dd class="mono set-kv-url" title="${escapeHTML(serverUrl)}">${configured ? escapeHTML(serverUrl) : '<span class="set-kv-soft">未配置</span>'}</dd></div>
+    </dl>
+    ${lastError ? `<div class="notice danger set-sync-error" role="alert">${icon('alert', 16)}<div class="set-sync-error-main"><strong>最近一次同步失败</strong><div class="set-sync-error-msg">${escapeHTML(lastError)}</div><div class="set-sync-error-note">错误信息已由服务端脱敏；排查时请先核对服务器地址、令牌与网络连通性。</div></div></div>` : ''}
+    <div class="set-state-actions">
+      <button type="button" class="btn primary" data-sync-now ${!configured || sync.running ? 'disabled' : ''} title="${!configured ? '请先填写并保存同步服务器地址' : (sync.running ? '同步正在进行中' : '立即推送本地变更并拉取远端更新')}">${icon(sync.running ? 'refresh' : 'sync', 15, sync.running ? 'set-spin' : '')}${sync.running ? '同步中…' : '立即同步'}</button>
+      <button type="button" class="btn subtle" data-sync-backup ${configured ? '' : 'disabled'} title="${configured ? '请求远端服务器创建一份 SQLite 备份' : '未配置同步服务器，无法请求远端备份'}">${icon('cloudCheck', 15)}请求服务器备份</button>
+      <button type="button" class="btn ghost set-copy-example" data-copy-server-example title="查看并复制 server 模式启动命令与 .env 变量说明（不含真实令牌）">${icon('copy', 14)}复制服务端配置示例</button>
+    </div>
+    <div class="set-state-foot">${icon('shield', 12)}<span>${configured ? '同步只传输 12 个业务集合；本地设置、令牌、路径与打印机密钥不参与同步。' : '尚未配置服务器时，所有数据只保存在本机 SQLite 数据库中。'}</span></div>
+  </div>`;
+}
+
+function quickstartHTML(ctx, configured) {
+  const open = ui.quickstartOpen === null ? !configured : Boolean(ui.quickstartOpen);
+  return `<div class="card set-quickstart">
+    <div class="set-qs-head">
+      <div class="set-qs-title-wrap">
+        <span class="set-qs-ico">${icon('sparkles', 17)}</span>
+        <div>
+          <div class="set-qs-title">${configured ? '服务端速查 · 随时可以再启动一个同步节点' : '还没有同步服务器？单机使用无需配置'}</div>
+          <div class="set-qs-sub">${configured ? '需要新增一个同步节点或迁移服务器时，参考以下三步即可。' : '单机使用无需任何服务器。需要多台设备共用同一份战队数据时，在另一台电脑、NAS 或 Docker 主机上启动 server 模式即可。'}</div>
+        </div>
+      </div>
+      <button type="button" class="btn ghost sm set-qs-toggle" data-toggle-quickstart aria-expanded="${open}" aria-controls="set-quickstart-body">${icon('list', 13)}<span data-qs-toggle-text>${open ? '收起说明' : '展开说明'}</span><span class="set-qs-chev" data-qs-chevron>${icon(open ? 'chevronDown' : 'chevronRight', 14)}</span></button>
+    </div>
+    <div class="set-qs-body" id="set-quickstart-body" data-quickstart-body ${open ? '' : 'hidden'}>
+      <div class="set-qs-steps">
+        <div class="set-qs-step">
+          <span class="set-qs-no">1</span>
+          <div class="set-qs-step-main">
+            <div class="set-qs-step-title">Node 直接运行</div>
+            <div class="set-qs-code-row"><code class="set-qs-code">${escapeHTML(NODE_SERVER_CMD)}</code><button type="button" class="btn subtle sm icon-only" data-copy-text="${escapeHTML(NODE_SERVER_CMD)}" data-copy-message="已复制 Node 启动命令" title="复制命令" aria-label="复制 Node 启动命令">${icon('copy', 13)}</button></div>
+            <div class="set-qs-desc">server 模式默认监听 <code>0.0.0.0:8787</code>，只提供同步、机器人查询与备份 API，不托管界面。</div>
+          </div>
+        </div>
+        <div class="set-qs-step">
+          <span class="set-qs-no">2</span>
+          <div class="set-qs-step-main">
+            <div class="set-qs-step-title">Docker Compose</div>
+            <div class="set-qs-code-row"><code class="set-qs-code">${escapeHTML(DOCKER_CMD)}</code><button type="button" class="btn subtle sm icon-only" data-copy-text="${escapeHTML(DOCKER_CMD)}" data-copy-message="已复制 Docker 启动命令" title="复制命令" aria-label="复制 Docker 启动命令">${icon('copy', 13)}</button></div>
+            <div class="set-qs-desc">先复制 <code>.env.example</code> 为 <code>.env</code> 并至少填写 <code>RM_SYNC_TOKEN</code>；数据保存在命名卷 <code>rm_data</code>。</div>
+          </div>
+        </div>
+        <div class="set-qs-step">
+          <span class="set-qs-no">3</span>
+          <div class="set-qs-step-main">
+            <div class="set-qs-step-title">回到本页连接</div>
+            <div class="set-qs-desc">把服务器地址（如 <code>http://192.168.1.10:8787</code>）与同一个令牌填入“同步服务器”表单；保存后会自动尝试同步，随后点击“立即同步”确认即可。</div>
+          </div>
+        </div>
+      </div>
+      <div class="set-qs-foot">
+        <button type="button" class="btn subtle sm" data-copy-server-example>${icon('copy', 13)}查看并复制完整配置示例</button>
+        <span class="set-qs-foot-note">${icon('info', 12)}示例不含真实令牌；完整变量说明见仓库根目录 <code>.env.example</code>。</span>
+      </div>
+    </div>
+  </div>`;
+}
+
+function syncSectionHTML(ctx) {
+  const settings = ctx.localSettings || {};
+  const sync = ctx.status?.sync || {};
+  const configured = Boolean(String(settings.syncServerUrl || '').trim());
+  const state = syncStateOf(sync, configured);
+  const autoSync = settings.autoSync !== false;
+  return `<section class="set-sec" id="set-sync" data-set-section="set-sync">
+    ${sectionHeadHTML('cloud', '数据同步', '本地渲染与本地数据库；服务器只负责多端同步与备份。Docker 部署的 server 模式不托管界面，只提供 JSON API。', `<span class="badge ${configured ? 'success' : 'neutral'}">${configured ? '已配置服务器' : '仅本机使用'}</span>`)}
+    <div class="set-grid set-grid-sync">
+      ${syncFormHTML(ctx)}
+      ${syncStatusHTML(ctx, state, configured, autoSync)}
+    </div>
+    ${quickstartHTML(ctx, configured)}
+  </section>`;
+}
+
+function launchAppRowHTML(opts) {
+  const {
+    target, label, iconName, tone, inputId, draftKey, fieldName,
+    savedValue, value, placeholder, status,
+  } = opts;
+  const found = Boolean(status?.found);
+  const source = SOURCE_LABELS[status?.source] || '';
+  const effective = found && status?.path ? String(status.path) : '';
+  return `<div class="set-launch-row" data-launch-row="${target}">
+    <div class="set-launch-ident">
+      <span class="set-launch-ico ${tone}">${icon(iconName, 19)}</span>
+      <div class="set-launch-info">
+        <div class="set-launch-name">${escapeHTML(label)}</div>
+        <div class="set-launch-status"><span class="dot ${found ? 'success' : ''}"></span><span class="${found ? 'set-ok-text' : 'dim'}">${found ? '已找到' : '未找到'}</span>${source ? `<span class="dim">·</span><span class="dim">${escapeHTML(source)}</span>` : ''}</div>
+        <div class="set-launch-effective" title="${escapeHTML(effective || '未检测到应用')}"><span class="dim">生效路径</span><code>${escapeHTML(effective || '未检测到，请填写右侧路径并保存')}</code></div>
+      </div>
+    </div>
+    <div class="set-launch-edit">
+      <div class="field" data-field="${fieldName}">
+        <label class="field-label" for="${inputId}"><span>${escapeHTML(label)} 路径</span><span class="hint">留空则自动探测</span></label>
+        <div class="set-path-row">
+          <input class="input mono" type="text" id="${inputId}" data-draft="${draftKey}" data-saved="${escapeHTML(savedValue)}" value="${escapeHTML(value)}" placeholder="${escapeHTML(placeholder)}" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn subtle set-test-btn" data-launch-test="${target}" ${found ? '' : 'disabled'} title="${found ? `会实际启动本机 ${escapeHTML(label)}，请确认后再点击` : '未找到应用；请先填写有效路径并保存'}">${icon('play', 13)}测试打开</button>
+        </div>
+        <div class="field-error">路径不能包含非法字符，且不超过 2048 个字符。</div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function launchSectionHTML(ctx) {
+  const settings = ctx.localSettings || {};
+  const launch = ctx.status?.launch || {};
+  const swStatus = launch.solidworks || { found: false, path: '', source: 'missing' };
+  const bsStatus = launch.bambustudio || { found: false, path: '', source: 'missing' };
+  const swSaved = String(settings.solidworksPath ?? '');
+  const bsSaved = String(settings.bambuStudioPath ?? '');
+  const forumSaved = String(settings.forumUrl ?? '');
+  const swVal = draftText('launch.solidworksPath', swSaved);
+  const bsVal = draftText('launch.bambuStudioPath', bsSaved);
+  const forumVal = draftText('launch.forumUrl', forumSaved);
+  const forumOk = isHttpUrl(forumSaved);
+  const forumState = forumOk ? '可打开' : (forumSaved ? '地址无效' : '未设置地址');
+  return `<section class="set-sec" id="set-launch" data-set-section="set-launch">
+    ${sectionHeadHTML('rocket', '本地快捷启动', '在本机直接打开 SolidWorks、Bambu Studio 与 RoboMaster 论坛。路径仅保存在本机，不进入同步集合；自动检测只扫描本机安装位置。', '<span class="badge neutral">仅本机生效</span>')}
+    <form class="card pad set-launch-card" data-form="launch" novalidate autocomplete="off">
+      <div class="card-head set-launch-head">
+        <div>
+          <div class="card-title">${icon('rocket', 16)}本机应用与链接</div>
+          <div class="card-sub">自动检测会扫描常见安装位置与环境变量，并尝试注册表 / 开始菜单；仅在原路径为空或无效时写回检测结果。</div>
+        </div>
+        <div class="set-head-actions">
+          <button type="button" class="btn subtle" data-detect-apps>${icon('search', 14)}自动检测</button>
+        </div>
+      </div>
+      <div class="set-launch-rows">
+        ${launchAppRowHTML({
+    target: 'solidworks', label: 'SolidWorks', iconName: 'cube', tone: 'amber',
+    inputId: 'set-sw-path', draftKey: 'launch.solidworksPath', fieldName: 'solidworksPath',
+    savedValue: swSaved, value: swVal,
+    placeholder: '留空自动探测，如 D:\\Software\\SW\\SOLIDWORKS\\SLDWORKS.exe',
+    status: swStatus,
+  })}
+        ${launchAppRowHTML({
+    target: 'bambustudio', label: 'Bambu Studio', iconName: 'printer', tone: 'accent',
+    inputId: 'set-bs-path', draftKey: 'launch.bambuStudioPath', fieldName: 'bambuStudioPath',
+    savedValue: bsSaved, value: bsVal,
+    placeholder: '留空自动探测，如 D:\\Software\\Bambu Studio\\bambu-studio.exe',
+    status: bsStatus,
+  })}
+        <div class="set-launch-row" data-launch-row="forum">
+          <div class="set-launch-ident">
+            <span class="set-launch-ico violet">${icon('globe', 19)}</span>
+            <div class="set-launch-info">
+              <div class="set-launch-name">RoboMaster 论坛</div>
+              <div class="set-launch-status"><span class="dot ${forumOk ? 'success' : ''}"></span><span class="${forumOk ? 'set-ok-text' : 'dim'}">${forumState}</span><span class="dim">·</span><span class="dim">系统默认浏览器</span></div>
+              <div class="set-launch-effective" title="${escapeHTML(forumSaved || '尚未设置论坛地址')}"><span class="dim">当前地址</span><code>${escapeHTML(forumSaved || '尚未设置论坛地址')}</code></div>
+            </div>
+          </div>
+          <div class="set-launch-edit">
+            <div class="field" data-field="forumUrl">
+              <label class="field-label" for="set-forum-url"><span>论坛 URL</span><span class="hint">仅支持 http:// 或 https://</span></label>
+              <div class="set-path-row">
+                <input class="input mono" type="url" id="set-forum-url" data-draft="launch.forumUrl" data-saved="${escapeHTML(forumSaved)}" value="${escapeHTML(forumVal)}" placeholder="https://bbs.robomaster.com" spellcheck="false" autocomplete="off" inputmode="url">
+                <button type="button" class="btn subtle set-test-btn" data-launch-test="forum" ${forumOk ? '' : 'disabled'} title="${forumOk ? '会用系统默认浏览器打开该论坛地址' : '请先填写并保存有效的论坛地址'}">${icon('play', 13)}测试打开</button>
+              </div>
+              <div class="field-error">请输入 http:// 或 https:// 开头的论坛地址，或留空停用。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="set-form-foot">
+        <div class="row wrap">
+          <div class="set-dirty" data-dirty-note hidden>${icon('edit', 13)}有未保存的修改</div>
+          ${saveStatusHTML('launch')}
+        </div>
+        <div class="set-form-actions set-launch-actions">
+          <span class="set-foot-hint">${icon('info', 12)}“测试打开”会实际启动本机应用或浏览器；路径仅保存在本机。</span>
+          <button type="button" class="btn ghost" data-discard="launch" hidden>放弃修改</button>
+          <button type="submit" class="btn primary">${icon('save', 15)}保存路径配置</button>
+        </div>
+      </div>
+    </form>
+  </section>`;
+}
+
+function bambuSectionHTML(ctx) {
+  const settings = ctx.localSettings || {};
+  const printers = ctx.status?.printers || {};
+  const summary = ctx.summary?.printers || {};
+  const savedDir = String(settings.bambuDataDir ?? '');
+  const dirVal = draftText('bambu.bambuDataDir', savedDir);
+  const autoSaved = settings.bambuAutoImport !== false;
+  const mqttSaved = settings.bambuMqttEnabled !== false;
+  const autoChecked = draftChecked('bambu.bambuAutoImport', autoSaved);
+  const mqttChecked = draftChecked('bambu.bambuMqttEnabled', mqttSaved);
+  const snapshotTotal = Math.max(0, Math.round(num(summary.total)));
+  const snapshotOnline = Math.max(0, Math.round(num(summary.online)));
+  const snapshotPrinting = Math.max(0, Math.round(num(summary.printing)));
+  const csvExists = Boolean(printers.csvExists);
+  const configExists = Boolean(printers.configExists);
+  const lastError = String(printers.lastError || '').trim();
+  return `<section class="set-sec" id="set-bambu" data-set-section="set-bambu">
+    ${sectionHeadHTML('printer', 'Bambu 打印机数据', '复用 bambu-auto-notify 的 data 目录读取 print_log.csv 与 config.json；MQTT 仅在本机局域网内以只读方式采集实时状态。', '<a class="section-link" href="#/printers">前往打印机' + icon('chevronRight', 13) + '</a>')}
+    <div class="set-grid set-grid-bambu">
+      <form class="card pad set-form set-bambu-form" data-form="bambu" novalidate autocomplete="off">
+        <div class="card-head">
+          <div>
+            <div class="card-title">${icon('folder', 16)}数据源与采集</div>
+            <div class="card-sub">保存后立即重载打印机服务：重新导入 CSV 并按开关重连或断开 MQTT。</div>
+          </div>
+          <span class="badge ${csvExists ? 'success' : 'neutral'}">${csvExists ? 'CSV 已找到' : 'CSV 未找到'}</span>
+        </div>
+        <div class="field" data-field="bambuDataDir">
+          <label class="field-label" for="set-bambu-dir"><span>Bambu 数据目录</span><span class="hint">包含 print_log.csv 与 config.json</span></label>
+          <input class="input mono" type="text" id="set-bambu-dir" data-draft="bambu.bambuDataDir" data-saved="${escapeHTML(savedDir)}" value="${escapeHTML(dirVal)}" placeholder="D:\\Fishdsh\\bambu-auto-notify\\bambu-auto-notify\\data" spellcheck="false" autocomplete="off">
+          <div class="field-error">目录不能包含非法字符，且不超过 2048 个字符。</div>
+        </div>
+        <div class="set-toggle-list">
+          <label class="set-toggle-card${autoChecked ? ' on' : ''}" for="set-bambu-auto">
+            <span class="set-toggle-main">
+              <span class="set-toggle-title">${icon('file', 14)}自动导入 CSV</span>
+              <span class="set-toggle-desc">每 60 秒检查 print_log.csv 变化，整表以 CSV 为准更新打印任务；不触碰手动导入来源的记录。</span>
+            </span>
+            <span class="switch"><input type="checkbox" id="set-bambu-auto" data-draft="bambu.bambuAutoImport" data-saved="${autoSaved ? '1' : '0'}" ${autoChecked ? 'checked' : ''}><span class="switch-track"></span></span>
+          </label>
+          <label class="set-toggle-card${mqttChecked ? ' on' : ''}" for="set-bambu-mqtt">
+            <span class="set-toggle-main">
+              <span class="set-toggle-title">${icon('wifi', 14)}MQTT 实时状态</span>
+              <span class="set-toggle-desc">局域网只读连接打印机并更新实时快照；access_code 只在本机服务内使用，不输出、不同步。</span>
+            </span>
+            <span class="switch"><input type="checkbox" id="set-bambu-mqtt" data-draft="bambu.bambuMqttEnabled" data-saved="${mqttSaved ? '1' : '0'}" ${mqttChecked ? 'checked' : ''}><span class="switch-track"></span></span>
+          </label>
+        </div>
+        <div class="set-form-foot">
+          <div class="row wrap">
+            <div class="set-dirty" data-dirty-note hidden>${icon('edit', 13)}有未保存的修改</div>
+            ${saveStatusHTML('bambu')}
+          </div>
+          <div class="set-form-actions">
+            <button type="button" class="btn ghost" data-discard="bambu" hidden>放弃修改</button>
+            <button type="submit" class="btn primary">${icon('refresh', 15)}保存并重载</button>
+          </div>
+        </div>
+      </form>
+      <div class="card pad set-bambu-state">
+        <div class="card-head">
+          <div>
+            <div class="card-title">${icon('activity', 16)}当前生效状态</div>
+            <div class="card-sub">来自本机打印机服务的实时反馈；配置目录不存在时实际目录会自动回退。</div>
+          </div>
+          <span class="badge ${lastError ? 'danger' : (csvExists ? 'success' : 'neutral')}">${lastError ? '需要关注' : (csvExists ? '运行中' : '待配置')}</span>
+        </div>
+        <dl class="set-info-list">
+          <div><dt>${icon('folder', 13)}实际数据目录</dt><dd class="mono set-info-path">${escapeHTML(printers.dataDir || '—')}</dd></div>
+          <div><dt>${icon('file', 13)}CSV 文件</dt><dd><div class="set-path-line"><code class="mono" title="${escapeHTML(printers.csvPath || '')}">${escapeHTML(printers.csvPath || '—')}</code><span class="badge sm ${csvExists ? 'success' : 'warning'}">${csvExists ? '存在' : '缺失'}</span></div></dd></div>
+          <div><dt>${icon('settings', 13)}配置文件</dt><dd><div class="set-path-line"><code class="mono" title="${escapeHTML(printers.configPath || '')}">${escapeHTML(printers.configPath || '—')}</code><span class="badge sm ${configExists ? 'success' : 'neutral'}">${configExists ? '存在' : '缺失'}</span></div></dd></div>
+          <div><dt>${icon('clock', 13)}最近导入</dt><dd>${printers.csvImportedAt ? `${escapeHTML(fmtDateTime(printers.csvImportedAt, { year: true }))}<span class="dim"> · ${escapeHTML(relativeTime(printers.csvImportedAt))}</span>` : '<span class="dim">尚未导入</span>'}</dd></div>
+          <div><dt>${icon('wifi', 13)}MQTT 服务</dt><dd>${printers.mqttEnabled ? '<span class="set-ok-text">已开启</span><span class="dim"> · 局域网只读取状态</span>' : '<span class="dim">已关闭 · 仅使用 CSV 离线记录</span>'}</dd></div>
+        </dl>
+        ${lastError ? `<div class="notice danger set-bambu-error" role="alert">${icon('alert', 16)}<div><strong>打印机服务报告</strong><div class="set-error-msg">${escapeHTML(lastError)}</div></div></div>` : ''}
+        <div class="set-bambu-foot">
+          <div class="set-bambu-count">${icon('printer', 13)}<span>快照 <strong>${snapshotTotal}</strong> 台 · 在线 <strong>${snapshotOnline}</strong> · 打印中 <strong>${snapshotPrinting}</strong></span></div>
+          <a class="section-link" href="#/printers">查看打印机${icon('arrowRight', 12)}</a>
+        </div>
+      </div>
+    </div>
+    <div class="notice set-bambu-note">${icon('info', 15)}<div><strong>复用现有 Bambu 数据：</strong>默认可复用 <code>D:\\Fishdsh\\bambu-auto-notify\\bambu-auto-notify\\data</code> 下的 <code>print_log.csv</code> 与 <code>config.json</code>；目录不存在时会自动回退到仓库内的 <code>integrations/bambu-auto-notify/data</code>。MQTT 使用局域网只读状态，不输出 access_code；关闭后仍会按 CSV 生成离线设备记录。</div></div>
+  </section>`;
+}
+
+function botResultHTML() {
+  const bot = ui.bot;
+  if (bot.loading) {
+    return `<div class="set-bot-wait">${icon('refresh', 16, 'set-spin')}<span>正在调用本地机器人接口生成回复…</span></div>`;
+  }
+  if (bot.error) {
+    return `<div class="notice danger set-bot-error" role="alert">${icon('alert', 16)}<div><strong>测试查询失败</strong><div class="set-error-msg">${escapeHTML(bot.error)}</div></div></div>`;
+  }
+  if (!bot.hasRun) {
+    return `<div class="set-bot-placeholder">${icon('inbox', 18)}<div><strong>回复会显示在这里</strong><span>纯文本、不超过 1800 字符；点击上方“测试查询”，或点选下方任意指令填入测试框。</span></div></div>`;
+  }
+  const at = bot.at ? `${fmtTime(bot.at)} · 纯文本 reply` : '纯文本 reply';
+  return `<div class="set-bot-reply-wrap">
+    <div class="set-bot-reply-meta">
+      <span class="set-bot-reply-tag">${icon('send', 12)}机器人回复</span>
+      ${bot.intent ? `<span class="badge accent">意图 · ${escapeHTML(bot.intent)}</span>` : ''}
+      <span class="set-bot-reply-time">${escapeHTML(at)}</span>
+      <button type="button" class="btn ghost sm set-bot-copy" data-copy-reply>${icon('copy', 12)}复制回复</button>
+    </div>
+    <pre class="code-block set-bot-reply" tabindex="0" aria-label="机器人回复内容">${escapeHTML(bot.reply || '（空回复）')}</pre>
+  </div>`;
+}
+
+function onebotDocHTML(ctx, baseInfo, rawBaseInput) {
+  const bot = ctx.status?.bot || {};
+  const onebot = Boolean(bot.onebot);
+  const webhookUrl = `${baseInfo.base}/api/bot/onebot`;
+  return `<div class="card pad set-doc" data-doc="onebot">
+    <div class="card-head">
+      <div>
+        <div class="card-title">${icon('link', 16)}OneBot 11 上报</div>
+        <div class="card-sub">QQ 群 / 私聊消息经 OneBot 11 上报到本服务，再由机器人回发答复；群聊仅 @ 机器人或以 /rm 开头触发，私聊直接响应。</div>
+      </div>
+      <span class="badge ${onebot ? 'success' : 'neutral'}">${onebot ? '回发已配置' : '仅接收上报'}</span>
+    </div>
+    <div class="set-doc-field">
+      <label class="field-label" for="set-webhook-base"><span>对外访问地址</span><span class="hint">默认本机；server 模式填同步服务器地址</span></label>
+      <input class="input mono" type="text" id="set-webhook-base" value="${escapeHTML(rawBaseInput)}" placeholder="${escapeHTML(location.origin)}" spellcheck="false" autocomplete="off" aria-describedby="set-webhook-base-hint">
+      <div class="set-webhook-warn" data-webhook-warn ${baseInfo.valid ? 'hidden' : ''}>${icon('alert', 12)}<span>地址需以 http:// 或 https:// 开头；当前暂按本机地址生成。</span></div>
+      <div class="set-webhook-base-hint" id="set-webhook-base-hint">用于生成下方 webhook 与查询地址；留空会回退到已保存的同步服务器地址或本机地址。</div>
+    </div>
+    <div class="set-webhook">
+      <div class="set-webhook-label"><span class="set-http-method">POST</span><span>Webhook 地址</span></div>
+      <div class="set-webhook-line">
+        <code class="set-webhook-url" data-base-url data-base-suffix="/api/bot/onebot" title="${escapeHTML(webhookUrl)}">${escapeHTML(webhookUrl)}</code>
+        <button type="button" class="btn subtle sm set-webhook-copy" data-copy-webhook>${icon('copy', 13)}复制</button>
+      </div>
+      <div class="set-webhook-auth">server 模式鉴权：<code>Authorization: Bearer &lt;RM_ONEBOT_WEBHOOK_TOKEN&gt;</code>；local 模式无需令牌。</div>
+    </div>
+    <div class="set-env-list">
+      <div class="set-env"><code>RM_ONEBOT_API_URL</code><span>OneBot HTTP API 地址，如 <code>http://127.0.0.1:3001</code>；配置后 webhook 会调用它回发消息。</span></div>
+      <div class="set-env"><code>RM_ONEBOT_TOKEN</code><span>调用 OneBot 发送接口时的 Bearer 令牌（可选）。</span></div>
+      <div class="set-env"><code>RM_ONEBOT_WEBHOOK_TOKEN</code><span>webhook 上报鉴权令牌；未设置时依次回退 <code>RM_BOT_TOKEN</code> / <code>RM_SYNC_TOKEN</code>。</span></div>
+    </div>
+    <div class="set-doc-status${onebot ? ' is-on' : ''}">${icon(onebot ? 'checkCircle' : 'info', 14)}<span>${onebot ? '回发通道已配置（RM_ONEBOT_API_URL）：webhook 会调用 OneBot 发送群聊 / 私聊回复。' : '尚未配置 RM_ONEBOT_API_URL：webhook 仍会处理事件并返回 reply，但不会向 QQ 回发消息。'}</span></div>
+  </div>`;
+}
+
+function officialBotDocHTML(ctx, baseInfo) {
+  const bot = ctx.status?.bot || {};
+  const queryEnabled = bot.queryEnabled !== false;
+  const queryUrl = `${baseInfo.base}/api/bot/query`;
+  return `<div class="card pad set-doc" data-doc="official">
+    <div class="card-head">
+      <div>
+        <div class="card-title">${icon('cpu', 16)}官方 QQ 机器人 / 外部接入</div>
+        <div class="card-sub">由接入端（官方 QQ 机器人、桥接脚本或自建服务）调用查询接口，再把 reply 发回 QQ。</div>
+      </div>
+      <span class="badge accent">POST /api/bot/query</span>
+    </div>
+    <pre class="code-block set-http-block"><span class="set-http-method">POST</span> <span data-base-url data-base-suffix="/api/bot/query" title="${escapeHTML(queryUrl)}">${escapeHTML(queryUrl)}</span>
+<span class="set-http-key">Authorization:</span> Bearer &lt;RM_BOT_TOKEN 或 RM_SYNC_TOKEN&gt;
+<span class="set-http-key">Content-Type:</span> application/json
+
+{"text":"/rm 打印","user":"12345","channel":"group"}</pre>
+    <div class="set-doc-notes">
+      <div class="set-doc-note">${icon('info', 13)}<span><strong>本地模式</strong>：本页测试台直接调用，无需令牌；<strong>server 模式</strong>：需携带 Bearer 令牌，优先 <code>RM_BOT_TOKEN</code>，未设置时回退 <code>RM_SYNC_TOKEN</code>。</span></div>
+      <div class="set-doc-note">${icon('send', 13)}<span>响应 <code>{ok, intent, reply}</code> 中的 reply 为纯文本，使用 <code>\\n</code> 换行、最多 1800 字符，可直接发送到 QQ。</span></div>
+      <div class="set-doc-note">${icon('shield', 13)}<span>令牌只放在接入端的请求头中，不要写进群配置、截图或前端页面。</span></div>
+    </div>
+    <div class="set-doc-status${queryEnabled ? ' is-on' : ''}">${icon(queryEnabled ? 'checkCircle' : 'alert', 14)}<span>查询接口${queryEnabled ? '可用' : '不可用'} · 由服务端内置的机器人模块基于当前数据即时计算，不依赖外部 LLM。</span></div>
+  </div>`;
+}
+
+function botSectionHTML(ctx) {
+  const settings = ctx.localSettings || {};
+  const bot = ctx.status?.bot || {};
+  const queryEnabled = bot.queryEnabled !== false;
+  const onebot = Boolean(bot.onebot);
+  const baseInfo = webhookBaseOf(settings);
+  const rawBaseInput = webhookRawInput(settings);
+  const busy = ui.bot.loading;
+  return `<section class="set-sec" id="set-bot" data-set-section="set-bot">
+    ${sectionHeadHTML('send', 'QQ 机器人', '支持官方 QQ 机器人与 OneBot 11 上报；也可以直接在这里测试 /api/bot/query 的回复，不会发送到 QQ。', `<span class="badge ${queryEnabled ? 'success' : 'danger'}">${icon(queryEnabled ? 'check' : 'alert', 11)}查询接口 ${queryEnabled ? '可用' : '不可用'}</span><span class="badge ${onebot ? 'success' : 'neutral'}">OneBot 回发 ${onebot ? '已配置' : '未配置'}</span>`)}
+    <div class="card pad set-bot-console">
+      <div class="card-head">
+        <div>
+          <div class="card-title">${icon('command', 16)}指令测试台</div>
+          <div class="card-sub">在本机调用 <code>POST /api/bot/query</code>，不经过 QQ、无需令牌；默认指令 <code>/rm 打印</code>。</div>
+        </div>
+        <span class="badge neutral">local · 无需令牌</span>
+      </div>
+      <form class="set-bot-form" id="set-bot-form" data-form="bot" novalidate autocomplete="off">
+        <div class="set-bot-input">
+          <span class="set-bot-prompt" aria-hidden="true">${icon('command', 15)}</span>
+          <input class="input mono" id="set-bot-input" type="text" value="${escapeHTML(ui.bot.text)}" placeholder="输入指令，例如 /rm 打印" maxlength="500" autocomplete="off" spellcheck="false" aria-label="机器人测试指令">
+          <button type="submit" class="btn primary set-bot-run" data-bot-run ${busy || !queryEnabled ? 'disabled' : ''}>${busy ? `${icon('refresh', 14, 'set-spin')}查询中…` : `${icon('send', 14)}测试查询`}</button>
+        </div>
+        <div class="set-bot-try">${icon('sparkles', 12)}<span>试试：</span>${BOT_TRY.map((cmd) => `<button type="button" class="set-try-chip mono" data-bot-cmd="${escapeHTML(cmd)}">${escapeHTML(cmd)}</button>`).join('')}<span class="set-bot-try-soft">也可以直接说“现在打印进度怎么样”</span></div>
+      </form>
+      <div class="set-bot-result" data-bot-result aria-live="polite">${botResultHTML()}</div>
+      <div class="set-bot-help">
+        <div class="set-bot-help-head"><span>${icon('list', 14)}指令帮助</span><span class="hint">点击任意指令填入测试框</span></div>
+        <div class="set-cmd-grid">
+          ${BOT_COMMANDS.map((item) => `<button type="button" class="set-cmd" data-bot-cmd="${escapeHTML(item.cmd)}" title="填入测试框"><span class="set-cmd-code mono">${escapeHTML(item.cmd)}</span><span class="set-cmd-desc">${escapeHTML(item.desc)}</span></button>`).join('')}
+        </div>
+      </div>
+    </div>
+    <div class="set-grid set-grid-docs">
+      ${onebotDocHTML(ctx, baseInfo, rawBaseInput)}
+      ${officialBotDocHTML(ctx, baseInfo)}
+    </div>
+  </section>`;
+}
+
+function backupRowHTML(item, index) {
+  const file = String(item?.file ?? '');
+  const safe = /^rmmonitor-\d{8}-\d{6}(-\d+)?\.sqlite$/.test(file);
+  const bytes = Number(item?.bytes) || 0;
+  const created = item?.createdAt || null;
+  const download = safe
+    ? `<a class="btn subtle sm set-backup-dl" href="/api/backups/${encodeURIComponent(file)}" download="${escapeHTML(file)}" title="下载 ${escapeHTML(file)}">${icon('download', 13)}下载</a>`
+    : '<span class="badge warning">文件名异常</span>';
+  return `<div class="set-backup-row" role="listitem">
+    <span class="set-backup-ico">${icon('database', 17)}</span>
+    <div class="set-backup-main">
+      <div class="set-backup-name"><code class="mono" title="${escapeHTML(file)}">${escapeHTML(file || '未命名备份')}</code>${index === 0 ? '<span class="badge accent sm">最新</span>' : ''}</div>
+      <div class="set-backup-sub">${icon('clock', 12)}<span>${created ? `${escapeHTML(fmtDateTime(created, { year: true }))} · ${escapeHTML(relativeTime(created))}` : '时间未知'}</span><span class="set-backup-dot">·</span><span>${escapeHTML(formatBytes(bytes))}</span></div>
+    </div>
+    ${download}
+  </div>`;
+}
+
+function backupsBodyHTML() {
+  const list = ui.backups;
+  const error = ui.backupsError;
+  const loading = ui.backupsLoading;
+  if (list === null) {
+    if (error) {
+      return `<div class="set-backup-error" role="alert">${icon('alert', 17)}<div><strong>备份列表加载失败</strong><div class="set-error-msg">${escapeHTML(error)}</div></div><button type="button" class="btn subtle sm" data-backup-retry>${icon('refresh', 13)}重试</button></div>`;
+    }
+    const skeleton = `<div class="set-backup-skeleton" aria-hidden="true">${[0, 1, 2].map(() => '<div class="set-backup-skel-row"><span class="skeleton set-skel-ico"></span><div class="set-skel-main"><span class="skeleton set-skel-line set-skel-w60"></span><span class="skeleton set-skel-line set-skel-w35"></span></div><span class="skeleton set-skel-btn"></span></div>').join('')}</div><div class="set-backup-loading-note">${icon('refresh', 13, 'set-spin')}<span>正在读取备份列表…</span></div>`;
+    return skeleton;
+  }
+  const errorNotice = error
+    ? `<div class="notice danger set-backup-inline-error">${icon('alert', 15)}<div>刷新备份列表失败：${escapeHTML(error)} <button type="button" class="link-btn" data-backup-retry>重试</button></div></div>`
+    : '';
+  if (!list.length) {
+    return `${errorNotice}<div class="set-backup-empty">${emptyHTML({ iconName: 'database', title: '还没有本地备份', text: '点击“立即备份”创建第一份 SQLite 快照；之后会按 RM_BACKUP_INTERVAL_MIN 自动备份。' })}</div>`;
+  }
+  const rows = list.map((item, index) => backupRowHTML(item, index)).join('');
+  return `${errorNotice}<div class="set-backup-list" role="list">${rows}</div><div class="set-backup-count">共 <strong>${list.length}</strong> 份备份 · 按时间倒序 · 数据来自 <code>GET /api/backups</code>${loading ? ' · 正在刷新…' : ''}</div>`;
+}
+
+function backupSectionHTML(ctx) {
+  const backups = ctx.status?.backups || {};
+  const dir = String(backups.dir || '');
+  return `<section class="set-sec" id="set-backup" data-set-section="set-backup">
+    ${sectionHeadHTML('database', '数据备份与导出', 'SQLite 快照与全量业务 JSON 导出；备份只保存在本机数据目录，不包含本地设置、令牌与路径。', `<span class="badge neutral">${icon('shield', 11)}本地数据</span>`)}
+    <div class="card set-backup-card">
+      <div class="set-card-pad">
+        <div class="card-head">
+          <div>
+            <div class="card-title">${icon('hardDrive', 16)}本地 SQLite 备份</div>
+            <div class="card-sub">“立即备份”生成一份当前数据库的一致性快照（VACUUM INTO），包含同步游标等运行元数据，适合整库恢复。</div>
+          </div>
+          <div class="btn-group set-backup-actions">
+            <button type="button" class="btn subtle" data-backups-refresh title="重新读取备份列表">${icon('refresh', 14)}刷新列表</button>
+            <a class="btn accent-soft" href="/api/export" download>${icon('download', 14)}导出 JSON</a>
+            <button type="button" class="btn primary" data-backup-create>${icon('database', 15)}立即备份</button>
+          </div>
+        </div>
+        <div class="set-backup-meta">
+          <div class="set-backup-dir" title="${escapeHTML(dir)}">${icon('folder', 14)}<span class="dim">备份目录</span><code title="${escapeHTML(dir)}">${escapeHTML(dir || '—')}</code></div>
+          <div class="set-backup-policy">${icon('clock', 14)}<span>自动备份：<code>RM_BACKUP_INTERVAL_MIN</code>（默认 720 分钟，0 禁用）· 保留 <code>RM_BACKUP_KEEP</code>（默认 14 份，超出后清理最旧）</span></div>
+        </div>
+      </div>
+      <div class="set-backup-body" data-backups-body>${backupsBodyHTML()}</div>
+    </div>
+    <div class="notice set-backup-note">${icon('info', 15)}<div><strong>导出与备份的区别：</strong>“导出 JSON”下载 12 个业务集合的纯数据，不含本地设置与令牌，适合留档或迁移；“立即备份”生成完整 SQLite 快照，适合整库恢复。自动备份由 local / server 服务进程按计划执行。</div></div>
+  </section>`;
+}
+
+function dockerSectionHTML() {
+  return `<section class="set-sec" id="set-docker" data-set-section="set-docker">
+    ${sectionHeadHTML('server', 'Docker 部署速览', '本地渲染、服务器只同步与备份。镜像只打包 server 模式（不含 web/），不托管界面、不执行快捷启动或 3D 渲染。', '<span class="badge violet">server 模式</span>')}
+    <div class="card set-docker-card">
+      <div class="set-card-pad">
+        <div class="set-docker-lead">
+          <span class="set-docker-lead-ico">${icon('server', 22)}</span>
+          <div class="set-docker-lead-main">
+            <div class="set-docker-title">本地渲染，服务器只同步与备份</div>
+            <p class="set-docker-desc">界面始终在本机浏览器中渲染；Docker 里的 <code>rm-sync</code> 只提供 JSON API：多端同步、机器人查询与定时备份。镜像基于 <code>node:24-alpine</code>、非 root 用户运行，推荐 <code>mem_limit: 256m</code>，命名卷 <code>rm_data:/data</code> 持久化数据库与备份。</p>
+            <div class="set-docker-chips">
+              <span class="chip">${icon('shield', 12)}node:24-alpine · 非 root</span>
+              <span class="chip">${icon('cpu', 12)}mem_limit: 256m</span>
+              <span class="chip">${icon('hardDrive', 12)}VOLUME /data</span>
+              <span class="chip">${icon('activity', 12)}HEALTHCHECK /api/health</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="set-docker-grid">
+        <div class="set-docker-col">
+          <div class="set-docker-col-title">${icon('play', 14)}启动与查看日志</div>
+          <pre class="code-block set-docker-code">${escapeHTML(COMPOSE_SNIPPET)}</pre>
+          <div class="set-docker-code-foot"><span class="dim">默认映射 <code>\${RM_PORT:-8787}:8787</code>，数据保存在命名卷 <code>rm_data</code>；复制 <code>.env.example</code> 为 <code>.env</code> 后至少填写 <code>RM_SYNC_TOKEN</code>。</span><button type="button" class="btn subtle sm" data-copy-text="${escapeHTML(DOCKER_CMD)}" data-copy-message="已复制 Docker 启动命令">${icon('copy', 13)}复制命令</button></div>
+        </div>
+        <div class="set-docker-col">
+          <div class="set-docker-col-title">${icon('settings', 14)}关键环境变量 <span class="dim">· 完整说明见 .env.example</span></div>
+          <dl class="set-env-table">
+            <div><dt><code>RM_SYNC_TOKEN</code></dt><dd>必填 · 同步与 server API 的 Bearer 令牌；同时填入本页“同步令牌”。</dd></div>
+            <div><dt><code>RM_PORT</code></dt><dd>宿主机映射端口，默认 <code>8787</code>。</dd></div>
+            <div><dt><code>RM_BACKUP_*</code></dt><dd><code>RM_BACKUP_INTERVAL_MIN</code> 间隔（默认 720 分钟，0 禁用）；<code>RM_BACKUP_KEEP</code> 保留份数（默认 14）。</dd></div>
+            <div><dt><code>RM_ONEBOT_*</code></dt><dd><code>RM_ONEBOT_API_URL</code> / <code>RM_ONEBOT_TOKEN</code> / <code>RM_ONEBOT_WEBHOOK_TOKEN</code>：OneBot 11 回发与上报鉴权（可选）。</dd></div>
+            <div><dt><code>RM_BOT_TOKEN</code></dt><dd>可选 · <code>/api/bot/query</code> 独立令牌；未设置时回退 <code>RM_SYNC_TOKEN</code>。</dd></div>
+          </dl>
+        </div>
+      </div>
+      <div class="set-docker-foot">${icon('info', 13)}<span>server 模式不提供 <code>/api/launch</code> 与静态前端（<code>GET /</code> 仅返回 JSON 服务说明）；请勿把 Docker 服务当作网页访问，界面始终在本机打开。资源受限场景可保持 <code>mem_limit: 256m</code>。</span></div>
+    </div>
+  </section>`;
+}
+
+/* --------------------------------------------------------------------------
+   Dashboard layout management
+   -------------------------------------------------------------------------- */
+
+function layoutSizeBytes(text) {
+  try {
+    const bytes = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text).length : text.length;
+    return Math.max(text.length, bytes);
+  } catch (_) {
+    return Infinity;
+  }
+}
+
+function cloneLayoutData(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function dashboardLayoutOf(ctx) {
+  return loadDashboardLayout(ctx.localSettings || {});
+}
+
+function copyPresetName(name) {
+  const suffix = ' 副本';
+  const base = String(name || '视角').trim() || '视角';
+  return `${base.slice(0, 28 - suffix.length)}${suffix}`;
+}
+
+function uniquePresetId(layout) {
+  let id = uid('preset');
+  while (layout.presets.some((preset) => preset.id === id)) id = uid('preset');
+  return id;
+}
+
+function presetRowsHTML(layout) {
+  return `<div class="list">${layout.presets.map((preset) => {
+    const active = preset.id === layout.activePresetId;
+    const builtin = Boolean(preset.builtin);
+    const total = preset.widgets.length;
+    const visible = preset.widgets.filter((widget) => widget.visible !== false).length;
+    const atMax = layout.presets.length >= MAX_PRESETS;
+    const deleteDisabled = builtin || layout.presets.length <= 1;
+    return `<div class="list-item" style="align-items:flex-start;flex-wrap:wrap;gap:8px 10px">
+      <div class="list-icon ${active ? 'accent' : 'violet'}" style="width:32px;height:32px">${icon(builtin ? 'dashboard' : 'layers', 16)}</div>
+      <div class="list-main" style="flex:1 1 180px">
+        <div class="list-title" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span>${escapeHTML(preset.name)}</span>
+          <span class="badge ${builtin ? 'neutral' : 'violet'} sm">${builtin ? '内置' : '自定义'}</span>
+          ${active ? `<span class="badge accent sm">${icon('check', 10)}当前</span>` : ''}
+        </div>
+        <div class="list-sub" style="white-space:normal">${escapeHTML(preset.id)} · ${visible}/${total} 个可见组件</div>
+      </div>
+      <div class="btn-group" style="flex:1 1 auto;justify-content:flex-end">
+        <button type="button" class="btn sm ${active ? 'ghost' : 'accent-soft'}" data-set-preset-use="${escapeHTML(preset.id)}" ${active ? 'disabled' : ''} title="${active ? '当前正在使用该视角' : '切换为当前视角'}">${icon(active ? 'check' : 'play', 12)}${active ? '使用中' : '切换'}</button>
+        <button type="button" class="btn sm subtle" data-set-preset-copy="${escapeHTML(preset.id)}" ${atMax ? 'disabled' : ''} title="${atMax ? `最多 ${MAX_PRESETS} 个视角（4 个内置 + 2 个自定义）` : '复制为自定义视角'}">${icon('copy', 12)}复制</button>
+        <button type="button" class="btn sm subtle" data-set-preset-rename="${escapeHTML(preset.id)}" ${builtin ? 'disabled' : ''} title="${builtin ? '内置视角不可重命名' : '重命名自定义视角'}">${icon('edit', 12)}重命名</button>
+        <button type="button" class="btn sm ghost" data-set-preset-delete="${escapeHTML(preset.id)}" ${deleteDisabled ? 'disabled' : ''} title="${builtin ? '内置视角不可删除' : layout.presets.length <= 1 ? '至少保留一个视角' : '删除自定义视角'}">${icon('trash', 12)}删除</button>
+      </div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function activeWidgetListHTML(preset) {
+  if (!preset) {
+    return emptyHTML({ iconName: 'dashboard', title: '未找到当前视角', text: '可在上方预设列表中切换或恢复默认布局。' });
+  }
+  if (!preset.widgets.length) {
+    return emptyHTML({
+      iconName: 'grid',
+      title: '当前视角暂无组件',
+      text: '前往总览页进入编辑布局或点击“添加组件”创建自定义组件。',
+      action: `<a class="btn primary sm" href="#/dashboard?view=${encodeURIComponent(preset.id)}">前往总览编排</a>`,
+    });
+  }
+  return `<div class="list">${preset.widgets.map((widget, index) => {
+    const native = widget.type === 'native';
+    const meta = native ? NATIVE_WIDGET_META[widget.key] : WIDGET_TYPES[widget.type];
+    const typeLabel = native ? '内置业务卡片' : (WIDGET_TYPES[widget.type]?.label || widget.type || '自定义组件');
+    const sourceLabel = native
+      ? (meta?.label || widget.key || '内置卡片')
+      : ((SOURCE_REGISTRY[widget.type] || []).find((item) => item.value === widget.source)?.label || widget.source || '');
+    const hidden = widget.visible === false;
+    return `<div class="list-item" style="align-items:flex-start;padding:7px 2px">
+      <div class="list-icon" style="width:28px;height:28px;border-radius:8px">${icon(meta?.icon || 'grid', 14)}</div>
+      <div class="list-main">
+        <div class="list-title" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <span class="mono dim" style="font-size:10px">${index + 1}.</span>
+          <span>${escapeHTML(widget.title || meta?.label || '未命名组件')}</span>
+          ${hidden ? '<span class="badge neutral sm">已隐藏</span>' : ''}
+          <span class="badge accent sm">${escapeHTML(widget.span)} 栏</span>
+        </div>
+        <div class="list-sub" style="white-space:normal">${escapeHTML(typeLabel)}${sourceLabel ? ` · ${escapeHTML(sourceLabel)}` : ''}${native && widget.id ? ` · ${escapeHTML(widget.id)}` : ''}</div>
+      </div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function dashboardSectionHTML(ctx) {
+  const layout = dashboardLayoutOf(ctx);
+  const active = layout.presets.find((preset) => preset.id === layout.activePresetId) || layout.presets[0];
+  const visibleCount = active?.widgets?.filter((widget) => widget.visible !== false).length || 0;
+  const totalCount = active?.widgets?.length || 0;
+  return `<section class="set-sec" id="set-dashboard" data-set-section="set-dashboard">
+    ${sectionHeadHTML('dashboard', '看板与组件', '管理总览页的视角预设与组件编排：切换、复制、重命名、删除自定义视角，或导出 / 导入布局 JSON。看板布局只保存在本机，不进入同步集合。', `<span class="badge neutral">${layout.presets.length}/${MAX_PRESETS} 视角</span>${saveStatusHTML('dashboard')}`)}
+    <div class="card pad" style="min-width:0">
+      <div class="card-head" style="margin-bottom:10px">
+        <div>
+          <div class="card-title">${icon('layers', 16)}视角预设</div>
+          <div class="card-sub">内置视角不可重命名或删除；可复制为自定义视角，最多 ${MAX_PRESETS} 个视角（4 个内置 + 2 个自定义）。</div>
+        </div>
+        <div class="btn-group">
+          <a class="btn subtle sm" href="#/dashboard?view=${encodeURIComponent(layout.activePresetId)}">${icon('dashboard', 13)}前往总览编排</a>
+          <button type="button" class="btn ghost sm" data-set-layout-reset title="恢复内置 4 个视角的默认布局">${icon('rotate', 13)}恢复默认</button>
+        </div>
+      </div>
+      ${presetRowsHTML(layout)}
+    </div>
+    <div class="set-grid" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr));margin-top:12px">
+      <div class="card pad" style="min-width:0">
+        <div class="card-head">
+          <div>
+            <div class="card-title">${icon('grid', 16)}当前视角组件清单</div>
+            <div class="card-sub">当前：${escapeHTML(active?.name || '未选择')} · ${visibleCount}/${totalCount} 个可见组件</div>
+          </div>
+          <span class="badge ${active?.builtin ? 'neutral' : 'violet'} sm">${active?.builtin ? '内置视角' : '自定义视角'}</span>
+        </div>
+        ${activeWidgetListHTML(active)}
+      </div>
+      <div class="card pad" style="min-width:0">
+        <div class="card-head">
+          <div>
+            <div class="card-title">${icon('gitBranch', 16)}布局 JSON 导出 / 导入</div>
+            <div class="card-sub">导出当前完整布局；导入时先做结构校验，再由 normalizeDashboardLayout 清洗并写入本机 localSettings.dashboardLayout。</div>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="set-layout-json"><span>导入布局 JSON</span><span class="hint">支持粘贴导出的 JSON</span></label>
+          <textarea class="textarea mono" id="set-layout-json" rows="6" placeholder="粘贴看板布局 JSON（包含 version、activePresetId 与 presets）…" spellcheck="false"></textarea>
+          <div class="field-error" data-layout-import-error>请输入合法的看板布局 JSON。</div>
+        </div>
+        <div class="btn-group" style="margin-top:10px">
+          <button type="button" class="btn subtle sm" data-set-layout-export>${icon('download', 13)}导出当前布局</button>
+          <button type="button" class="btn subtle sm" data-set-layout-copy>${icon('copy', 13)}复制 JSON</button>
+          <button type="button" class="btn primary sm" data-set-layout-import>${icon('upload', 13)}导入并保存</button>
+        </div>
+        <div class="set-form-hint">${icon('lock', 12)}<span>布局 JSON 仅包含看板视角、组件与待办，不包含同步令牌、路径或业务记录数据。</span></div>
+      </div>
+    </div>
+    <div class="notice set-backup-note">${icon('info', 15)}<div><strong>布局保存范围：</strong>看板布局仅保存在本机 <code>localSettings.dashboardLayout</code>，不参与多端同步；如需迁移视角编排，请使用上方导出 / 导入 JSON。</div></div>
+  </section>`;
+}
+
+function refreshDashboardSection(ctx) {
+  const root = liveRoot;
+  if (!root || !root.isConnected) return;
+  const current = root.querySelector('#set-dashboard');
+  if (!current) return;
+  const temp = document.createElement('div');
+  temp.innerHTML = dashboardSectionHTML(ctx);
+  const next = temp.firstElementChild;
+  if (!next) return;
+  current.replaceWith(next);
+  applySettingsSearch(root, ui.search);
+  updateActiveSection(root, document.getElementById('content'));
+}
+
+function validateImportedLayout(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('布局 JSON 必须是一个对象。');
+  if (raw.version !== 1) throw new Error('看板布局 version 必须为 1。');
+  if (typeof raw.activePresetId !== 'string' || !raw.activePresetId.trim()) throw new Error('activePresetId 必须是非空字符串。');
+  if (!Array.isArray(raw.presets) || raw.presets.length < 1 || raw.presets.length > MAX_PRESETS) {
+    throw new Error(`presets 必须是长度 1–${MAX_PRESETS} 的数组。`);
+  }
+  for (const preset of raw.presets) {
+    if (!preset || typeof preset !== 'object' || Array.isArray(preset)) throw new Error('presets 中的每一项必须是对象。');
+    if (typeof preset.id !== 'string' || !preset.id.trim()) throw new Error('视角 id 必须是非空字符串。');
+    if (typeof preset.name !== 'string' || !preset.name.trim()) throw new Error('视角名称必须是非空字符串。');
+    if (!Array.isArray(preset.widgets) || preset.widgets.length > MAX_WIDGETS_PER_PRESET) {
+      throw new Error(`每个视角最多 ${MAX_WIDGETS_PER_PRESET} 个组件。`);
+    }
+    for (const widget of preset.widgets) {
+      if (!widget || typeof widget !== 'object' || Array.isArray(widget)) throw new Error('组件必须是对象。');
+      if (!VALID_SPANS.includes(Number(widget.span))) throw new Error('组件列宽必须是 3、4、5、6、8 或 12。');
+    }
+  }
+  let text;
+  try {
+    text = JSON.stringify(raw);
+  } catch (_) {
+    throw new Error('布局 JSON 无法序列化。');
+  }
+  if (layoutSizeBytes(text) > 32768) throw new Error('布局 JSON 超过 32KB 上限，请精简后再导入。');
+  return normalizeDashboardLayout(raw);
+}
+
+async function saveDashboardLayout(ctx, nextLayout, message) {
+  if (ui.dashboardBusy) return false;
+  let rawText = '';
+  try {
+    rawText = JSON.stringify(nextLayout);
+  } catch (_) {
+    rawText = '';
+  }
+  if (!rawText || layoutSizeBytes(rawText) > 32768) {
+    markSaved('dashboard', '布局超过 32KB 上限，未保存', 'danger');
+    toast('看板布局超过 32KB 上限，未保存，请精简后再试', 'warning');
+    return false;
+  }
+  const normalized = normalizeDashboardLayout(nextLayout);
+  ui.dashboardBusy = true;
+  try {
+    writeDashboardCache(normalized);
+    await updateLocalSettings({ dashboardLayout: normalized }, { refresh: false });
+    markSaved('dashboard', message || '看板布局已保存');
+    refreshDashboardSection(ctx);
+    if (message) toast(message, 'success');
+    return true;
+  } catch (error) {
+    markSaved('dashboard', '保存失败', 'danger');
+    toast(error?.message || '看板布局保存失败，请稍后再试', 'error');
+    return false;
+  } finally {
+    ui.dashboardBusy = false;
+  }
+}
+
+function exportLayoutJson(ctx) {
+  const layout = dashboardLayoutOf(ctx);
+  const text = JSON.stringify(layout, null, 2);
+  try {
+    const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `rm-dashboard-layout-${stamp}.json`;
+    link.rel = 'noopener';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast('已导出看板布局 JSON', 'success');
+  } catch (error) {
+    toast(error?.message || '导出看板布局失败', 'error');
+  }
+}
+
+function openRenamePresetModal(ctx, presetId) {
+  const layout = dashboardLayoutOf(ctx);
+  const preset = layout.presets.find((item) => item.id === presetId);
+  if (!preset) return;
+  if (preset.builtin) {
+    toast('内置视角不可重命名', 'info');
+    return;
+  }
+  openModal({
+    title: '重命名视角',
+    subtitle: '最多 28 个字符，仅影响本机看板布局',
+    iconName: 'edit',
+    size: 'sm',
+    body: `<div class="field">
+      <label class="field-label" for="set-preset-rename-input"><span>视角名称</span><span class="hint">1–28 字符</span></label>
+      <input class="input" id="set-preset-rename-input" type="text" maxlength="28" value="${escapeHTML(preset.name)}" placeholder="输入视角名称" autocomplete="off">
+      <div class="field-error">请输入 1–28 个字符的视角名称。</div>
+    </div>`,
+    footer: `<button type="button" class="btn ghost" data-modal-close>取消</button><button type="button" class="btn primary" data-set-rename-save>${icon('save', 14)}保存名称</button>`,
+    onMount(dialog, close) {
+      const input = dialog.querySelector('#set-preset-rename-input');
+      const saveBtn = dialog.querySelector('[data-set-rename-save]');
+      let saving = false;
+      const submit = async () => {
+        if (saving) return;
+        const name = String(input.value ?? '').trim().slice(0, 28);
+        if (!name) {
+          input.closest('.field')?.classList.add('invalid');
+          input.focus();
+          return;
+        }
+        const latest = dashboardLayoutOf(ctx);
+        const next = cloneLayoutData(latest);
+        const target = next.presets.find((item) => item.id === presetId);
+        if (!target) { close(); return; }
+        target.name = name;
+        saving = true;
+        saveBtn.disabled = true;
+        const ok = await saveDashboardLayout(ctx, next, `视角已重命名为「${name}」`);
+        saving = false;
+        saveBtn.disabled = false;
+        if (ok) close();
+      };
+      saveBtn.addEventListener('click', () => { void submit(); });
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          void submit();
+        }
+      });
+      input.addEventListener('input', () => input.closest('.field')?.classList.remove('invalid'));
+    },
+  });
+}
+
+async function handlePresetCopy(ctx, presetId) {
+  const layout = dashboardLayoutOf(ctx);
+  const source = layout.presets.find((item) => item.id === presetId);
+  if (!source) return;
+  if (layout.presets.length >= MAX_PRESETS) {
+    toast(`最多 ${MAX_PRESETS} 个视角（4 个内置 + 2 个自定义）`, 'warning');
+    return;
+  }
+  const next = cloneLayoutData(layout);
+  const id = uniquePresetId(next);
+  const name = copyPresetName(source.name);
+  const widgets = source.widgets.map((widget) => {
+    const cloned = cloneLayoutData(widget);
+    cloned.id = uid('w');
+    return cloned;
+  });
+  next.presets.push({ id, name, builtin: false, widgets });
+  next.activePresetId = id;
+  await saveDashboardLayout(ctx, next, `已复制视角「${name}」`);
+}
+
+async function handlePresetUse(ctx, presetId) {
+  const layout = dashboardLayoutOf(ctx);
+  if (!layout.presets.some((item) => item.id === presetId) || layout.activePresetId === presetId) return;
+  const next = cloneLayoutData(layout);
+  next.activePresetId = presetId;
+  const preset = next.presets.find((item) => item.id === presetId);
+  await saveDashboardLayout(ctx, next, `已切换到视角「${preset?.name || presetId}」`);
+}
+
+async function handlePresetDelete(ctx, presetId) {
+  const layout = dashboardLayoutOf(ctx);
+  const preset = layout.presets.find((item) => item.id === presetId);
+  if (!preset) return;
+  if (preset.builtin) {
+    toast('内置视角不可删除', 'info');
+    return;
+  }
+  if (layout.presets.length <= 1) {
+    toast('至少保留一个看板视角', 'warning');
+    return;
+  }
+  const ok = await confirmDialog({
+    title: '删除视角',
+    subtitle: '自定义看板视角',
+    iconName: 'trash',
+    message: `确定删除视角「${preset.name}」吗？其中的组件编排会一并移除，但不会影响其他视角。`,
+    confirmText: '删除视角',
+    cancelText: '再想想',
+  });
+  if (!ok) return;
+  const next = cloneLayoutData(layout);
+  next.presets = next.presets.filter((item) => item.id !== presetId);
+  if (!next.presets.length) return;
+  if (!next.presets.some((item) => item.id === next.activePresetId)) {
+    const fallback = next.presets.find((item) => item.builtin) || next.presets[0];
+    next.activePresetId = fallback.id;
+  }
+  await saveDashboardLayout(ctx, next, `已删除视角「${preset.name}」`);
+}
+
+async function handleLayoutReset(ctx) {
+  const ok = await confirmDialog({
+    title: '恢复默认布局',
+    subtitle: '内置 4 个视角',
+    iconName: 'rotate',
+    danger: true,
+    message: '将恢复“队长总览 / 研发视角 / 财务经营 / 智造运维”四个内置视角与默认组件编排，自定义视角、自定义组件和待办都会被移除。',
+    confirmText: '恢复默认',
+    cancelText: '取消',
+  });
+  if (!ok) return;
+  await saveDashboardLayout(ctx, createDefaultLayout(), '已恢复默认看板布局');
+}
+
+async function handleLayoutImport(ctx) {
+  const root = liveRoot;
+  const textarea = root?.querySelector('#set-layout-json');
+  if (!textarea) return;
+  clearFieldError(textarea);
+  const raw = String(textarea.value ?? '').trim();
+  if (!raw) {
+    markFieldError(textarea, '请先粘贴看板布局 JSON。');
+    textarea.focus();
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (_) {
+    markFieldError(textarea, 'JSON 解析失败，请检查引号、括号与逗号。');
+    textarea.focus();
+    return;
+  }
+  let normalized;
+  try {
+    normalized = validateImportedLayout(parsed);
+  } catch (error) {
+    markFieldError(textarea, error?.message || '布局 JSON 校验失败。');
+    textarea.focus();
+    return;
+  }
+  const ok = await saveDashboardLayout(ctx, normalized, '已导入并保存看板布局');
+  if (ok) {
+    const latest = liveRoot?.querySelector('#set-layout-json');
+    if (latest) {
+      latest.value = '';
+      clearFieldError(latest);
+    }
+  }
+}
+
+function pageHTML(ctx) {
+  return `${pageHead({
+    eyebrow: 'SETTINGS',
+    title: '设置',
+    subtitle: '同步、令牌、路径、打印机与外观等本地设置只保存在这台电脑，不进入同步集合；队伍信息属于业务记录（settings/team），会随战队数据一起同步。',
+    actions: `<button type="button" class="btn subtle" data-open-appearance>${icon('sparkles', 15)}<span>外观与个性化</span></button><span class="set-local-chip" title="本地设置不进入同步集合与导出的 JSON">${icon('lock', 14)}<span>本地设置 · 仅本机</span></span>`,
+  })}
+  ${searchBarHTML()}
+  ${overviewHTML(ctx)}
+  <div class="set-layout">
+    ${subnavHTML(ctx)}
+    <div class="set-main">
+      ${teamSectionHTML(ctx)}
+      ${themeSectionHTML(ctx)}
+      ${dashboardSectionHTML(ctx)}
+      ${syncSectionHTML(ctx)}
+      ${launchSectionHTML(ctx)}
+      ${bambuSectionHTML(ctx)}
+      ${botSectionHTML(ctx)}
+      ${backupSectionHTML(ctx)}
+      ${dockerSectionHTML()}
+      <footer class="set-foot">${icon('shield', 13)}<span>本地设置只在本机生效，不进入同步集合与 <code>/api/export</code>；队伍信息（<code>settings/team</code>）属于业务记录，会随同步数据一起更新。</span></footer>
+    </div>
+  </div>`;
+}
+
+/* --------------------------------------------------------------------------
+   DOM utilities
+   -------------------------------------------------------------------------- */
+
+function updateBackupsBody() {
+  const root = liveRoot;
+  if (!root || !root.isConnected) return;
+  const el = root.querySelector('[data-backups-body]');
+  if (el) el.innerHTML = backupsBodyHTML();
+}
+
+async function refreshBackups({ silent = false } = {}) {
+  const seq = ++backupsSeq;
+  if (!silent) {
+    ui.backupsLoading = true;
+    if (ui.backups === null) ui.backupsError = '';
+    updateBackupsBody();
+  }
+  try {
+    const list = await listBackups();
+    if (seq !== backupsSeq) return;
+    ui.backups = Array.isArray(list) ? list : [];
+    ui.backupsError = '';
+  } catch (error) {
+    if (seq !== backupsSeq) return;
+    ui.backupsError = error?.message || '备份列表加载失败';
+  } finally {
+    if (seq === backupsSeq) {
+      ui.backupsLoading = false;
+      updateBackupsBody();
+    }
+  }
+}
+
+function updateBaseURLs(root, ctx) {
+  const { base, valid } = webhookBaseOf(ctx.localSettings || {});
+  root.querySelectorAll('[data-base-url]').forEach((el) => {
+    const suffix = el.dataset.baseSuffix || '';
+    const url = `${base}${suffix}`;
+    el.textContent = url;
+    el.title = url;
+  });
+  root.querySelectorAll('[data-webhook-warn]').forEach((el) => { el.hidden = valid; });
+}
+
+function syncSwitchUI(el) {
+  if (!el || el.type !== 'checkbox') return;
+  const scope = el.closest('.field, .set-toggle-card');
+  if (!scope) return;
+  const stateEl = scope.querySelector('[data-switch-state]');
+  if (stateEl) {
+    stateEl.textContent = el.checked ? (stateEl.dataset.on || '已开启') : (stateEl.dataset.off || '已关闭');
+  }
+  if (scope.classList.contains('set-toggle-card')) scope.classList.toggle('on', el.checked);
+}
+
+function refreshFormDirty(form) {
+  let dirty = false;
+  for (const el of form.querySelectorAll('[data-draft]')) {
+    const cur = el.type === 'checkbox' ? (el.checked ? '1' : '0') : String(el.value ?? '');
+    if (cur !== (el.dataset.saved ?? '')) { dirty = true; break; }
+  }
+  form.classList.toggle('is-dirty', dirty);
+  form.querySelectorAll('[data-dirty-note], [data-discard]').forEach((node) => { node.hidden = !dirty; });
+}
+
+function refreshAllForms(root) {
+  root.querySelectorAll('form[data-form]').forEach((form) => {
+    if (form.dataset.form === 'bot') return;
+    refreshFormDirty(form);
+    form.querySelectorAll('input[type="checkbox"][data-draft]').forEach((el) => syncSwitchUI(el));
+  });
+}
+
+function markFieldError(el, message) {
+  const field = el?.closest?.('.field');
+  if (!field) return;
+  field.classList.add('invalid');
+  const error = field.querySelector('.field-error');
+  if (error && message) error.textContent = message;
+  el.setAttribute('aria-invalid', 'true');
+}
+
+function clearFieldError(el) {
+  const field = el?.closest?.('.field');
+  if (!field) return;
+  field.classList.remove('invalid');
+  el.removeAttribute('aria-invalid');
+}
+
+function focusProblem(el) {
+  if (el && typeof el.focus === 'function') {
+    try { el.focus(); } catch (_) { /* ignore */ }
+  }
+  toast('请检查标红的字段后再保存', 'warning');
+}
+
+async function runBusy(btn, label, task) {
+  if (!btn || btn.disabled) return undefined;
+  const original = btn.innerHTML;
+  btn.disabled = true;
+  btn.classList.add('is-loading');
+  btn.innerHTML = `${icon('refresh', 15, 'set-spin')}${escapeHTML(label)}`;
+  try {
+    return await task();
+  } catch (error) {
+    toast(error?.message || '操作失败，请稍后重试', 'error');
+    return undefined;
+  } finally {
+    if (btn.isConnected) {
+      btn.disabled = false;
+      btn.classList.remove('is-loading');
+      btn.innerHTML = original;
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Actions
+   -------------------------------------------------------------------------- */
+
+function openTeamForm() {
+  openRecordForm('settings', {
+    id: 'team',
+    title: '编辑队伍信息',
+    subtitle: '保存后立即生效并进入同步队列；运营进度会参与队伍总进度计算。',
+  });
+}
+
+async function pickTheme(btn, ctx) {
+  if (ui.themeBusy) return;
+  const next = btn?.dataset?.themePick;
+  if (!['system', 'light', 'dark'].includes(next)) return;
+  if ((ctx.localSettings?.theme || 'system') === next) return;
+  ui.themeBusy = true;
+  const root = liveRoot;
+  const resolvedEl = root?.querySelector('[data-theme-resolved]');
+  const originalResolved = resolvedEl ? resolvedEl.innerHTML : '';
+  root?.querySelectorAll('[data-theme-pick]').forEach((item) => { item.disabled = true; });
+  if (resolvedEl) resolvedEl.textContent = '正在应用主题…';
+  try {
+    await saveLocalSettings({ theme: next });
+    markSaved('theme', `主题已保存为「${THEME_LABELS[next] || next}」`);
+    toast(`已切换为「${THEME_LABELS[next] || next}」主题`, 'success');
+  } catch (error) {
+    markSaved('theme', '主题保存失败', 'danger');
+    toast(error?.message || '主题切换失败，请稍后再试', 'error');
+    if (liveRoot === root && root?.isConnected) {
+      root.querySelectorAll('[data-theme-pick]').forEach((item) => { item.disabled = false; });
+      if (resolvedEl) resolvedEl.innerHTML = originalResolved;
+    }
+  } finally {
+    ui.themeBusy = false;
+  }
+}
+
+function toggleSecret(btn) {
+  const id = btn?.dataset?.toggleSecret || '';
+  const input = document.getElementById(id);
+  if (!input || !['password', 'text'].includes(input.type)) return;
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  btn.setAttribute('aria-pressed', String(show));
+  const label = show ? '隐藏令牌' : '显示令牌';
+  btn.setAttribute('aria-label', label);
+  btn.title = label;
+  btn.innerHTML = icon(show ? 'eyeOff' : 'eye', 16);
+}
+
+function discardForm(root, formName) {
+  if (!formName) return;
+  const form = root.querySelector(`form[data-form="${formName}"]`);
+  if (!form) return;
+  clearDraftPrefix(formName);
+  form.querySelectorAll('[data-draft]').forEach((el) => {
+    const saved = el.dataset.saved ?? '';
+    if (el.type === 'checkbox') el.checked = saved === '1';
+    else el.value = saved;
+    clearFieldError(el);
+    syncSwitchUI(el);
+  });
+  refreshFormDirty(form);
+  toast('已放弃未保存的修改', 'info');
+}
+
+function toggleQuickstart(root, btn) {
+  const body = root.querySelector('[data-quickstart-body]');
+  if (!body) return;
+  const next = body.hidden;
+  body.hidden = !next;
+  ui.quickstartOpen = next;
+  btn.setAttribute('aria-expanded', String(next));
+  const textEl = btn.querySelector('[data-qs-toggle-text]');
+  if (textEl) textEl.textContent = next ? '收起说明' : '展开说明';
+  const chev = btn.querySelector('[data-qs-chevron]');
+  if (chev) chev.innerHTML = icon(next ? 'chevronDown' : 'chevronRight', 14);
+}
+
+function fillBotCommand(root, cmd) {
+  if (!cmd) return;
+  const input = root.querySelector('#set-bot-input');
+  if (!input) return;
+  input.value = cmd;
+  ui.bot.text = cmd;
+  try {
+    input.focus({ preventScroll: false });
+    input.setSelectionRange(cmd.length, cmd.length);
+  } catch (_) { /* ignore */ }
+}
+
+function updateBotUI() {
+  const root = liveRoot;
+  if (!root || !root.isConnected) return;
+  const result = root.querySelector('[data-bot-result]');
+  if (result) result.innerHTML = botResultHTML();
+  const btn = root.querySelector('[data-bot-run]');
+  if (btn) {
+    btn.disabled = Boolean(ui.bot.loading);
+    btn.classList.toggle('is-loading', Boolean(ui.bot.loading));
+    btn.innerHTML = ui.bot.loading
+      ? `${icon('refresh', 14, 'set-spin')}查询中…`
+      : `${icon('send', 14)}测试查询`;
+  }
+}
+
+async function runBotQuery() {
+  if (ui.bot.loading) return;
+  const input = liveRoot?.querySelector('#set-bot-input');
+  if (input) ui.bot.text = input.value;
+  const text = String(ui.bot.text ?? '').trim();
+  ui.bot.loading = true;
+  ui.bot.error = '';
+  ui.bot.hasRun = true;
+  updateBotUI();
+  try {
+    const res = await api.post('/api/bot/query', { text, user: 'web', channel: 'local' });
+    ui.bot.reply = typeof res?.reply === 'string' ? res.reply : '';
+    ui.bot.intent = typeof res?.intent === 'string' ? res.intent : '';
+    ui.bot.at = new Date().toISOString();
+  } catch (error) {
+    ui.bot.error = error?.message || '无法连接本地机器人接口，请确认 RM 战情台服务正在运行';
+    ui.bot.reply = '';
+    ui.bot.intent = '';
+    ui.bot.at = null;
+  } finally {
+    ui.bot.loading = false;
+    updateBotUI();
+  }
+}
+
+async function submitSyncForm(form, ctx) {
+  const btn = form.querySelector('button[type="submit"]');
+  if (!btn || btn.disabled) return;
+  const urlEl = form.querySelector('#set-sync-url');
+  const tokenEl = form.querySelector('#set-sync-token');
+  const intervalEl = form.querySelector('#set-sync-interval');
+  const autoEl = form.querySelector('#set-sync-auto');
+  if (!urlEl || !tokenEl || !intervalEl || !autoEl) return;
+  [urlEl, tokenEl, intervalEl].forEach((el) => clearFieldError(el));
+  let firstInvalid = null;
+  const url = String(urlEl.value ?? '').trim();
+  if (url.length > 2048) {
+    markFieldError(urlEl, '地址过长（最多 2048 个字符）。');
+    if (!firstInvalid) firstInvalid = urlEl;
+  } else if (url && !isHttpUrl(url)) {
+    markFieldError(urlEl, '请输入以 http:// 或 https:// 开头的地址，或留空停用同步。');
+    if (!firstInvalid) firstInvalid = urlEl;
+  }
+  const token = String(tokenEl.value ?? '').trim();
+  if (token.length > 4096) {
+    markFieldError(tokenEl, '令牌过长（最多 4096 个字符），请检查是否粘贴了多余内容。');
+    if (!firstInvalid) firstInvalid = tokenEl;
+  }
+  const intervalRaw = String(intervalEl.value ?? '').trim();
+  const interval = Number(intervalRaw);
+  if (!intervalRaw || !Number.isInteger(interval) || interval < 5 || interval > 86400) {
+    markFieldError(intervalEl, '请输入 5–86400 之间的整数秒数（默认 20）。');
+    if (!firstInvalid) firstInvalid = intervalEl;
+  }
+  if (firstInvalid) { focusProblem(firstInvalid); return; }
+  await runBusy(btn, '保存中…', async () => {
+    try {
+      await saveLocalSettings({
+        syncServerUrl: url,
+        syncToken: token,
+        syncIntervalSec: interval,
+        autoSync: autoEl.checked,
+      });
+      markSaved('sync', '同步配置已保存');
+      clearDraftPrefix('sync');
+      if (!url) toast('同步已停用，数据仅保存在本机', 'success');
+      else if (!autoEl.checked) toast('同步配置已保存 · 自动同步已关闭，可随时手动同步', 'success');
+      else toast('同步配置已保存，正在按新配置尝试同步…', 'success');
+    } catch (error) {
+      markSaved('sync', '同步配置保存失败', 'danger');
+      toast(error?.message || '同步配置保存失败，请稍后再试', 'error');
+    }
+  });
+}
+
+async function submitLaunchForm(form, ctx) {
+  const btn = form.querySelector('button[type="submit"]');
+  if (!btn || btn.disabled) return;
+  const swEl = form.querySelector('#set-sw-path');
+  const bsEl = form.querySelector('#set-bs-path');
+  const forumEl = form.querySelector('#set-forum-url');
+  if (!swEl || !bsEl || !forumEl) return;
+  [swEl, bsEl, forumEl].forEach((el) => clearFieldError(el));
+  let firstInvalid = null;
+  const checkPath = (el, label) => {
+    const value = String(el.value ?? '').trim();
+    if (value.length > 2048) {
+      markFieldError(el, `${label}不能超过 2048 个字符。`);
+      return false;
+    }
+    if (value.includes('\u0000')) {
+      markFieldError(el, `${label}不能包含非法字符。`);
+      return false;
+    }
+    return true;
+  };
+  if (!checkPath(swEl, 'SolidWorks 路径') && !firstInvalid) firstInvalid = swEl;
+  if (!checkPath(bsEl, 'Bambu Studio 路径') && !firstInvalid) firstInvalid = bsEl;
+  const forum = String(forumEl.value ?? '').trim();
+  if (forum.length > 2048) {
+    markFieldError(forumEl, '论坛地址不能超过 2048 个字符。');
+    if (!firstInvalid) firstInvalid = forumEl;
+  } else if (forum && !isHttpUrl(forum)) {
+    markFieldError(forumEl, '请输入以 http:// 或 https:// 开头的论坛地址，或留空停用。');
+    if (!firstInvalid) firstInvalid = forumEl;
+  }
+  if (firstInvalid) { focusProblem(firstInvalid); return; }
+  const sw = String(swEl.value ?? '').trim();
+  const bs = String(bsEl.value ?? '').trim();
+  await runBusy(btn, '保存中…', async () => {
+    try {
+      await saveLocalSettings({ solidworksPath: sw, bambuStudioPath: bs, forumUrl: forum });
+      markSaved('launch', '快捷启动配置已保存');
+      clearDraftPrefix('launch');
+      const launch = ctx.status?.launch || {};
+      const problems = [];
+      if (sw && !launch.solidworks?.found) problems.push('SolidWorks 路径未找到可执行文件');
+      if (bs && !launch.bambustudio?.found) problems.push('Bambu Studio 路径未找到可执行文件');
+      if (problems.length) toast(`已保存，但${problems.join('；')}，请检查路径`, 'warning');
+      else toast('快捷启动配置已保存', 'success');
+    } catch (error) {
+      markSaved('launch', '快捷启动配置保存失败', 'danger');
+      toast(error?.message || '快捷启动配置保存失败，请稍后再试', 'error');
+    }
+  });
+}
+
+async function submitBambuForm(form, ctx) {
+  const btn = form.querySelector('button[type="submit"]');
+  if (!btn || btn.disabled) return;
+  const dirEl = form.querySelector('#set-bambu-dir');
+  const autoEl = form.querySelector('#set-bambu-auto');
+  const mqttEl = form.querySelector('#set-bambu-mqtt');
+  if (!dirEl || !autoEl || !mqttEl) return;
+  clearFieldError(dirEl);
+  const dir = String(dirEl.value ?? '').trim();
+  if (dir.length > 2048) {
+    markFieldError(dirEl, '数据目录不能超过 2048 个字符。');
+    focusProblem(dirEl);
+    return;
+  }
+  if (dir.includes('\u0000')) {
+    markFieldError(dirEl, '数据目录不能包含非法字符。');
+    focusProblem(dirEl);
+    return;
+  }
+  await runBusy(btn, '保存并重载中…', async () => {
+    try {
+      await saveLocalSettings({
+        bambuDataDir: dir,
+        bambuAutoImport: autoEl.checked,
+        bambuMqttEnabled: mqttEl.checked,
+      });
+      markSaved('bambu', '打印机配置已保存');
+      clearDraftPrefix('bambu');
+      const printers = ctx.status?.printers || {};
+      if (printers.lastError) toast('配置已保存并重载，但打印机服务报告了错误，请查看右侧状态', 'warning');
+      else if (!printers.csvExists) toast('配置已保存并重载，但未找到 print_log.csv，请检查数据目录', 'warning');
+      else toast('打印机配置已保存，服务已重载', 'success');
+    } catch (error) {
+      markSaved('bambu', '打印机配置保存失败', 'danger');
+      toast(error?.message || '打印机配置保存失败，请稍后再试', 'error');
+    }
+  });
+}
+
+async function runDetect(btn, ctx) {
+  await runBusy(btn, '检测中…', async () => {
+    try {
+      const res = await api.post('/api/local/detect', {});
+      const apps = res?.apps || {};
+      // 自动检测可能回写两条应用路径；只丢弃路径草稿，保留尚未保存的论坛地址。
+      delete ui.draft['launch.solidworksPath'];
+      delete ui.draft['launch.bambuStudioPath'];
+      await ctx.refresh('detect');
+      const sw = Boolean(apps.solidworks?.found);
+      const bs = Boolean(apps.bambustudio?.found);
+      if (sw || bs) {
+        toast(`自动检测完成：${sw ? 'SolidWorks 已找到' : 'SolidWorks 未找到'} · ${bs ? 'Bambu Studio 已找到' : 'Bambu Studio 未找到'}`, sw && bs ? 'success' : 'warning');
+      } else {
+        toast('自动检测未找到 SolidWorks 或 Bambu Studio，请手动填写路径并保存', 'warning');
+      }
+    } catch (error) {
+      toast(error?.message || '自动检测失败，请稍后再试', 'error');
+    }
+  });
+}
+
+async function runLaunchTest(btn) {
+  const target = btn?.dataset?.launchTest;
+  const labels = { solidworks: 'SolidWorks', bambustudio: 'Bambu Studio', forum: 'RoboMaster 论坛' };
+  const label = labels[target] || target;
+  if (!target) return;
+  await runBusy(btn, '打开中…', async () => {
+    try {
+      toast(`正在打开 ${label}…（会实际启动本机应用或浏览器）`, 'info');
+      const res = await api.post('/api/launch', { target });
+      toast(res?.message || `已向 ${label} 发送打开请求`, 'success');
+    } catch (error) {
+      toast(error?.message || `无法打开 ${label}，请检查路径配置`, 'error');
+    }
+  });
+}
+
+async function handleSyncNow(btn, ctx) {
+  await runBusy(btn, '同步中…', async () => {
+    try {
+      const res = await syncNow();
+      const result = res?.result || {};
+      if (result.skipped) {
+        toast(result.error || '未配置同步服务器', 'warning');
+        return;
+      }
+      if (result.ok === false) {
+        toast(result.error || '同步未完成，请查看状态卡中的错误信息', 'error');
+        return;
+      }
+      toast(`同步完成 · 推送 ${Math.max(0, Math.round(num(result.pushed)))} 条 / 拉取 ${Math.max(0, Math.round(num(result.pulled)))} 条`, 'success');
+    } catch (error) {
+      toast(error?.message || '同步失败，请检查服务器地址、令牌与网络', 'error');
+    }
+  });
+}
+
+async function handleRemoteBackup(btn) {
+  await runBusy(btn, '请求备份中…', async () => {
+    try {
+      const res = await api.post('/api/sync/backup', {});
+      const backup = res?.backup || {};
+      if (backup.file) {
+        toast(`服务器备份已创建 · ${backup.file}${backup.bytes ? ` · ${formatBytes(backup.bytes)}` : ''}`, 'success');
+      } else {
+        toast('已请求服务器创建备份', 'success');
+      }
+    } catch (error) {
+      toast(error?.message || '请求服务器备份失败，请检查同步服务器', 'error');
+    }
+  });
+}
+
+async function handleBackupCreate(btn, ctx) {
+  await runBusy(btn, '备份中…', async () => {
+    try {
+      const res = await api.post('/api/backup', {});
+      const backup = res?.backup || {};
+      await ctx.refresh('backup');
+      if (backup.file) {
+        toast(`本地备份已创建 · ${backup.file}${backup.bytes ? ` · ${formatBytes(backup.bytes)}` : ''}`, 'success');
+      } else {
+        toast('本地备份已创建', 'success');
+      }
+    } catch (error) {
+      toast(error?.message || '创建备份失败，请稍后重试', 'error');
+    }
+  });
+}
+
+async function handleBackupsRefresh(btn) {
+  await runBusy(btn, '刷新中…', async () => {
+    await refreshBackups({ silent: true });
+    if (ui.backupsError) toast(`刷新备份列表失败：${ui.backupsError}`, 'error');
+    else toast('备份列表已刷新', 'success');
+  });
+}
+
+function openServerExampleModal() {
+  const body = `<div class="set-example">
+    <div class="notice accent">${icon('shield', 15)}<div>示例中的令牌均为占位符，请替换为足够长的随机字符串，并同时填入服务端与本页“同步令牌”。不要把真实令牌发到群里、写进截图或提交到仓库；<code>.env</code> 已被 <code>.gitignore</code> 排除。</div></div>
+    <div class="set-example-steps">
+      <div class="set-example-step">
+        <span class="set-example-no">1</span>
+        <div class="set-example-step-main">
+          <strong>Node 直接运行</strong>
+          <p>在项目根目录执行。server 模式只提供同步、机器人查询与备份 API，不托管界面：</p>
+          <pre class="code-block">RM_SYNC_TOKEN=&lt;你的同步令牌&gt; node src/server.mjs --mode=server</pre>
+        </div>
+      </div>
+      <div class="set-example-step">
+        <span class="set-example-no">2</span>
+        <div class="set-example-step-main">
+          <strong>Docker Compose</strong>
+          <p>复制 <code>.env.example</code> 为 <code>.env</code> 并至少填写 <code>RM_SYNC_TOKEN</code>，然后构建启动：</p>
+          <pre class="code-block">cp .env.example .env
+docker compose up -d --build</pre>
+        </div>
+      </div>
+      <div class="set-example-step">
+        <span class="set-example-no">3</span>
+        <div class="set-example-step-main">
+          <strong>回到本页连接</strong>
+          <p>在“数据同步”中填写服务器地址（如 <code>http://192.168.1.10:8787</code>）与同一个令牌，保存后点击“立即同步”。</p>
+        </div>
+      </div>
+    </div>
+    <div class="set-example-env-title">${icon('settings', 14)}关键变量说明</div>
+    <dl class="set-env-table">
+      <div><dt><code>RM_SYNC_TOKEN</code></dt><dd>必填 · 同步与 server API 的 Bearer 令牌；同时填入本页“同步令牌”。</dd></div>
+      <div><dt><code>RM_PORT</code></dt><dd>宿主机映射端口，默认 <code>8787</code>（compose 中映射为 <code>\${RM_PORT:-8787}:8787</code>）。</dd></div>
+      <div><dt><code>RM_BACKUP_*</code></dt><dd><code>RM_BACKUP_INTERVAL_MIN</code> 自动备份间隔（默认 720 分钟，0 禁用）；<code>RM_BACKUP_KEEP</code> 保留份数（默认 14）。</dd></div>
+      <div><dt><code>RM_ONEBOT_*</code></dt><dd><code>RM_ONEBOT_API_URL</code> / <code>RM_ONEBOT_TOKEN</code> 用于 OneBot 11 回发；<code>RM_ONEBOT_WEBHOOK_TOKEN</code> 为上报鉴权令牌（可选）。</dd></div>
+      <div><dt><code>RM_BOT_TOKEN</code></dt><dd>可选 · <code>/api/bot/query</code> 独立令牌；未设置时回退 <code>RM_SYNC_TOKEN</code>。</dd></div>
+    </dl>
+    <div class="set-example-note">${icon('info', 13)}<span>完整变量与说明见仓库根目录 <code>.env.example</code>。修改 <code>.env</code> 后重新执行 <code>docker compose up -d</code> 使配置生效。</span></div>
+  </div>`;
+  openModal({
+    title: '服务端配置示例',
+    subtitle: 'server 模式 · 不含真实令牌，请替换占位符',
+    iconName: 'server',
+    size: 'lg',
+    body,
+    footer: `<button type="button" class="btn ghost" data-modal-close>关闭</button><button type="button" class="btn primary" data-copy-example-text>${icon('copy', 15)}复制配置文本</button>`,
+    onMount(modal) {
+      modal.querySelector('[data-copy-example-text]')?.addEventListener('click', () => {
+        void copyText(SERVER_CONFIG_SNIPPET, '已复制服务端配置示例（占位令牌）');
+      });
+    },
+  });
+}
+
+/* --------------------------------------------------------------------------
+   Scrollspy & focus restore
+   -------------------------------------------------------------------------- */
+
+function applyActiveNav(root, active) {
+  root.querySelectorAll('[data-set-jump]').forEach((btn) => {
+    const on = btn.dataset.setJump === active;
+    btn.classList.toggle('active', on);
+    if (on) btn.setAttribute('aria-current', 'true');
+    else btn.removeAttribute('aria-current');
+  });
+}
+
+function updateActiveSection(root, scroller) {
+  if (!root.isConnected) return;
+  const sections = Array.from(root.querySelectorAll('[data-set-section]')).filter((sec) => !sec.hidden);
+  if (!sections.length) return;
+  let active = sections[0].dataset.setSection;
+  if (scroller) {
+    const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 16;
+    if (nearBottom) {
+      active = sections[sections.length - 1].dataset.setSection;
+    } else {
+      const threshold = scroller.getBoundingClientRect().top + 112;
+      for (const sec of sections) {
+        if (sec.getBoundingClientRect().top <= threshold) active = sec.dataset.setSection;
+        else break;
+      }
+    }
+  }
+  if (active !== ui.activeSection) {
+    ui.activeSection = active;
+    applyActiveNav(root, active);
+  }
+}
+
+function jumpToSection(root, id) {
+  if (!id || !/^set-[a-z]+$/.test(id)) return;
+  const target = root.querySelector(`[data-set-section="${id}"]`);
+  if (!target || target.hidden) return;
+  ui.activeSection = id;
+  applyActiveNav(root, id);
+  try {
+    window.history.replaceState(null, '', `#/settings?section=${encodeURIComponent(id)}`);
+  } catch (_) { /* ignore hash restrictions */ }
+  const reduce = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  try {
+    target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  } catch (_) {
+    target.scrollIntoView();
+  }
+}
+
+function restoreFocus(root) {
+  if (!root.isConnected || !ui.focus) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== document.documentElement) return;
+  const el = document.getElementById(ui.focus.key);
+  if (!el || !root.contains(el)) return;
+  try {
+    el.focus({ preventScroll: true });
+    if (ui.focus.start !== null && ui.focus.start !== undefined && typeof el.setSelectionRange === 'function') {
+      try { el.setSelectionRange(ui.focus.start, ui.focus.end ?? ui.focus.start); } catch (_) { /* ignore */ }
+    }
+  } catch (_) { /* ignore */ }
+}
+
+/* --------------------------------------------------------------------------
+   Bind events
+   -------------------------------------------------------------------------- */
+
+function bindPage(root, ctx) {
+  root.addEventListener('submit', (event) => {
+    const form = event.target instanceof Element ? event.target.closest('form[data-form]') : null;
+    if (!form || !root.contains(form)) return;
+    event.preventDefault();
+    const name = form.dataset.form;
+    if (name === 'sync') void submitSyncForm(form, ctx);
+    else if (name === 'launch') void submitLaunchForm(form, ctx);
+    else if (name === 'bambu') void submitBambuForm(form, ctx);
+    else if (name === 'bot') void runBotQuery();
+  });
+
+  root.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const hit = (selector) => target.closest(selector);
+
+    const jump = hit('[data-set-jump]');
+    if (jump) { event.preventDefault(); jumpToSection(root, jump.dataset.setJump); return; }
+
+    const themeBtn = hit('[data-theme-pick]');
+    if (themeBtn) { event.preventDefault(); void pickTheme(themeBtn, ctx); return; }
+
+    const searchClearBtn = hit('[data-set-search-clear]');
+    if (searchClearBtn) {
+      event.preventDefault();
+      ui.search = '';
+      const input = root.querySelector('#set-section-search');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+      applySettingsSearch(root, '');
+      return;
+    }
+
+    const presetUseBtn = hit('[data-set-preset-use]');
+    if (presetUseBtn) {
+      event.preventDefault();
+      void handlePresetUse(ctx, presetUseBtn.dataset.setPresetUse);
+      return;
+    }
+
+    const presetCopyBtn = hit('[data-set-preset-copy]');
+    if (presetCopyBtn) {
+      event.preventDefault();
+      void handlePresetCopy(ctx, presetCopyBtn.dataset.setPresetCopy);
+      return;
+    }
+
+    const presetRenameBtn = hit('[data-set-preset-rename]');
+    if (presetRenameBtn) {
+      event.preventDefault();
+      openRenamePresetModal(ctx, presetRenameBtn.dataset.setPresetRename);
+      return;
+    }
+
+    const presetDeleteBtn = hit('[data-set-preset-delete]');
+    if (presetDeleteBtn) {
+      event.preventDefault();
+      void handlePresetDelete(ctx, presetDeleteBtn.dataset.setPresetDelete);
+      return;
+    }
+
+    const layoutExportBtn = hit('[data-set-layout-export]');
+    if (layoutExportBtn) {
+      event.preventDefault();
+      exportLayoutJson(ctx);
+      return;
+    }
+
+    const layoutCopyBtn = hit('[data-set-layout-copy]');
+    if (layoutCopyBtn) {
+      event.preventDefault();
+      void copyText(JSON.stringify(dashboardLayoutOf(ctx), null, 2), '已复制看板布局 JSON');
+      return;
+    }
+
+    const layoutImportBtn = hit('[data-set-layout-import]');
+    if (layoutImportBtn) {
+      event.preventDefault();
+      void handleLayoutImport(ctx);
+      return;
+    }
+
+    const layoutResetBtn = hit('[data-set-layout-reset]');
+    if (layoutResetBtn) {
+      event.preventDefault();
+      void handleLayoutReset(ctx);
+      return;
+    }
+
+    const editTeam = hit('[data-edit-team]');
+    if (editTeam) { event.preventDefault(); openTeamForm(); return; }
+
+    const secretBtn = hit('[data-toggle-secret]');
+    if (secretBtn) { event.preventDefault(); toggleSecret(secretBtn); return; }
+
+    const copyBtn = hit('[data-copy-text]');
+    if (copyBtn) {
+      event.preventDefault();
+      void copyText(copyBtn.dataset.copyText || '', copyBtn.dataset.copyMessage || '已复制到剪贴板');
+      return;
+    }
+
+    const copyWebhookBtn = hit('[data-copy-webhook]');
+    if (copyWebhookBtn) {
+      event.preventDefault();
+      const { base } = webhookBaseOf(ctx.localSettings || {});
+      void copyText(`${base}/api/bot/onebot`, '已复制 OneBot webhook 地址');
+      return;
+    }
+
+    const copyReplyBtn = hit('[data-copy-reply]');
+    if (copyReplyBtn) {
+      event.preventDefault();
+      if (ui.bot.reply) void copyText(ui.bot.reply, '已复制机器人回复');
+      else toast('暂无回复可复制', 'info');
+      return;
+    }
+
+    const exampleBtn = hit('[data-copy-server-example]');
+    if (exampleBtn) { event.preventDefault(); openServerExampleModal(); return; }
+
+    const qsBtn = hit('[data-toggle-quickstart]');
+    if (qsBtn) { event.preventDefault(); toggleQuickstart(root, qsBtn); return; }
+
+    const detectBtn = hit('[data-detect-apps]');
+    if (detectBtn) { event.preventDefault(); void runDetect(detectBtn, ctx); return; }
+
+    const launchBtn = hit('[data-launch-test]');
+    if (launchBtn) { event.preventDefault(); void runLaunchTest(launchBtn); return; }
+
+    const discardBtn = hit('[data-discard]');
+    if (discardBtn) { event.preventDefault(); discardForm(root, discardBtn.dataset.discard); return; }
+
+    const syncBtn = hit('[data-sync-now]');
+    if (syncBtn) { event.preventDefault(); void handleSyncNow(syncBtn, ctx); return; }
+
+    const remoteBackupBtn = hit('[data-sync-backup]');
+    if (remoteBackupBtn) { event.preventDefault(); void handleRemoteBackup(remoteBackupBtn); return; }
+
+    const cmdBtn = hit('[data-bot-cmd]');
+    if (cmdBtn) { event.preventDefault(); fillBotCommand(root, cmdBtn.dataset.botCmd); return; }
+
+    const backupCreateBtn = hit('[data-backup-create]');
+    if (backupCreateBtn) { event.preventDefault(); void handleBackupCreate(backupCreateBtn, ctx); return; }
+
+    const backupsRefreshBtn = hit('[data-backups-refresh]');
+    if (backupsRefreshBtn) { event.preventDefault(); void handleBackupsRefresh(backupsRefreshBtn); return; }
+
+    const retryBtn = hit('[data-backup-retry]');
+    if (retryBtn) { event.preventDefault(); void refreshBackups(); }
+  });
+
+  const onEdit = (event) => {
+    const el = event.target;
+    if (!(el instanceof HTMLElement)) return;
+    if (el.id === 'set-section-search') {
+      ui.search = el.value;
+      applySettingsSearch(root, ui.search);
+      return;
+    }
+    if (el.matches('[data-draft]')) {
+      const wrap = el.closest('.field');
+      if (wrap) wrap.classList.remove('invalid');
+      el.removeAttribute('aria-invalid');
+      const key = el.dataset.draft;
+      const cur = el.type === 'checkbox' ? (el.checked ? '1' : '0') : String(el.value ?? '');
+      if (cur === (el.dataset.saved ?? '')) delete ui.draft[key];
+      else ui.draft[key] = cur;
+      const form = el.closest('form[data-form]');
+      if (form) refreshFormDirty(form);
+      if (el.type === 'checkbox') syncSwitchUI(el);
+      if (ui.focus && ui.focus.key === el.id) {
+        try { ui.focus.start = el.selectionStart; ui.focus.end = el.selectionEnd; } catch (_) { /* ignore */ }
+      }
+    }
+    if (el.id === 'set-bot-input') ui.bot.text = el.value;
+    if (el.id === 'set-webhook-base') {
+      ui.webhookBase = el.value;
+      updateBaseURLs(root, ctx);
+    }
+  };
+  root.addEventListener('input', onEdit);
+  root.addEventListener('change', onEdit);
+
+  root.addEventListener('focusin', (event) => {
+    const el = event.target;
+    if (!(el instanceof HTMLElement)) return;
+    if (!el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea')) return;
+    if (!el.id) return;
+    let start = null;
+    let end = null;
+    try { start = el.selectionStart; end = el.selectionEnd; } catch (_) { /* ignore */ }
+    ui.focus = { key: el.id, start, end };
+  });
+
+  root.addEventListener('focusout', (event) => {
+    const el = event.target;
+    if (!(el instanceof HTMLElement) || !el.id) return;
+    if (!ui.focus || ui.focus.key !== el.id) return;
+    window.setTimeout(() => {
+      if (!el.isConnected) return; // replaced by a preserveScroll re-render → keep for restore
+      if (ui.focus && ui.focus.key === el.id) ui.focus = null;
+    }, 0);
+  });
+}
+
+/* --------------------------------------------------------------------------
+   Page entry
+   -------------------------------------------------------------------------- */
+
+export async function render(root, ctx) {
+  liveRoot = root;
+  root.classList.add('set-page');
+  const requestedSection = String(ctx.route?.query?.section || '').trim();
+  const deepSection = SECTION_LIST.some((sec) => sec.id === requestedSection) ? requestedSection : '';
+  root.innerHTML = pageHTML(ctx);
+  bindPage(root, ctx);
+  refreshAllForms(root);
+  applySettingsSearch(root, ui.search);
+
+  const focusTimer = window.setTimeout(() => {
+    if (!root.isConnected) return;
+    restoreFocus(root);
+    if (deepSection) {
+      const target = root.querySelector(`[data-set-section="${deepSection}"]`);
+      if (target?.hidden && ui.search) {
+        ui.search = '';
+        const input = root.querySelector('#set-section-search');
+        if (input) input.value = '';
+        applySettingsSearch(root, '');
+      }
+      jumpToSection(root, deepSection);
+    }
+  }, 0);
+
+  const scroller = document.getElementById('content');
+  let raf = 0;
+  const onScroll = () => {
+    if (raf) return;
+    raf = window.requestAnimationFrame(() => {
+      raf = 0;
+      updateActiveSection(root, scroller);
+    });
+  };
+  scroller?.addEventListener('scroll', onScroll, { passive: true });
+  updateActiveSection(root, scroller);
+
+  let syncWatchTimer = 0;
+  if (ctx.status?.sync?.running) {
+    syncWatchTimer = window.setTimeout(() => {
+      if (root.isConnected) ctx.refresh('sync-watch').catch(() => {});
+    }, 1500);
+  }
+
+  // 备份列表：先展示缓存（如有），再后台拉取最新；不阻塞首屏。
+  void refreshBackups({ silent: ui.backups !== null });
+
+  return () => {
+    if (liveRoot === root) liveRoot = null;
+    window.clearTimeout(focusTimer);
+    scroller?.removeEventListener('scroll', onScroll);
+    if (raf) window.cancelAnimationFrame(raf);
+    if (syncWatchTimer) window.clearTimeout(syncWatchTimer);
+  };
+}

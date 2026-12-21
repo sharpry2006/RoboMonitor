@@ -1,0 +1,27 @@
+# 决策
+
+## 2026-12-20 · 接手全项目与 Magpie 扁平标签化重构
+- **接手决策**：dsh 团队停止后由 VibeBoss 线程主控全权接手项目收尾与升级；因项目无 `.git` 仓库且未经授权不初始化仓库，并行派发严格按互不重叠文件写作用域拆分。
+- **视觉体系（深度参考 Magpie / WinUI 3）**：采用 `--bg / --surface-1..4` 五级实色分层表面与 1px 描边建立层次，去除页面径向渐变、卡片 `backdrop-filter` 模糊与投影/glow，圆角收敛为 `3/4/6/8/10`，统一 Pivot 2px 实色下划线与 3px 扁平语义 Tag；车辆 3D 全息舞台保留景深与所有 `ui-smoke.mjs` 选择器及变换契约。
+- **自定义组件与持久化**：看板布局与自定义组件通过 `localSettings.dashboardLayout`（v1，4 个内置视角 + 最多 2 个自定义视角，7 类自定义组件 + `native` 内置卡片）持久化于本机 SQLite `local_settings` 并以 `localStorage['rm.dashboard.v1']` 作首屏镜像，绝不进入 12 个业务同步集合；更新布局使用 `updateLocalSettings(..., { refresh: false })` 避免整页重渲染丢失编辑态。
+- **零依赖 SVG 可视化**：新增 `web/js/charts.js` 纯函数输出 SVG，读取 CSS 变量配色并兼容严格 CSP（`script-src 'self'`），在总览及各业务页实现扇区/柱体/顶点联动筛选。
+- **本机安全与同步健壮性**：`local` 模式启用 `Host` 与状态变更 `Origin` 本机白名单校验防 DNS rebinding；pull 页级事务化与游标防回退；备份后执行 `PRAGMA quick_check`。
+
+## 2026-12-20 · 车辆 3D 预览、标准件/加工件采购与在编维护（用户新需求）
+- **SLDPRT / STEP 整车预览**：车辆预览台主要接受 `.sldprt/.sldasm` 与 `.step/.stp`（保留图片兜底）；STEP 在浏览器本地解析为点/边/三角面并用 Canvas 2D 做实时 3D 线框/网格投影（随现有拖拽/缩放/自转视角），SLDPRT 识别 OLE 容器并提取内嵌 PNG/JPEG 缩略图展示，无缩略图时给出文件信息与一键用 SolidWorks 打开；文件仍只在本机内存预览、不上传。
+- **车辆采购栏目**：每辆车记录内嵌 `standardParts`（标准件）与 `machinedParts`（加工件）列表（id/name/spec/qty/unitPrice/supplierId/supplierName/link/note），新增 `budget`、`batchQuoteTotal`、`batchQuoteNote`；按供应商分组生成小计与整批询价清单（可复制），支持整批议价后总价与节省额；加工商新增 `favorite` 优质供应商收藏，采购下拉与分组中优先展示；新增在线 CNC 报价入口：铨洲智造、XCNC 极限智造、嘉立创 CNC、魔猴网、裕禾智造、CNC71。
+- **在编与维护**：车辆四维进度平均达到 100% 时自动转为「正式在编」（`commissioned=true`、`commissionedAt`、默认 `serviceStatus='待命中'`），之后不再自动撤销；新增车辆维护页 `#/maintenance` 实时管理在编车辆状态（待命中 / 调试中 / 维护中 / 退役）并记录 `statusLog` 状态变更历史；研发中车辆（未达 100%）列在同一页只读跟进。
+- **数据契约**：新字段全部挂在既有 `vehicles` / `manufacturers` 集合记录上，不新增同步集合、不改 `src/` 模块白名单与后端 API；同步、备份与 12 集合契约保持不变。
+
+## 2026-12-20 · All-in-One 总控层、AI 分析 API 与文档/表格导入（用户新需求）
+- **All-in-One 总控层**：提醒/战报/全车队采购纯函数放在 `web/js/insights.js`（可单测）；顶栏新增提醒中心铃铛（实时计算，不做已读持久化）、快捷操作面板、导入入口；一键队伍战报（弹窗预览 + 复制/下载 Markdown）；命令面板扩展搜索加工商/赞助商/预算分类/采购零件/在编车辆；新增采购与报价中心页 `#/procurement`（供应商比价、收藏优先、车辆汇总、复制询价、CSV 导出、CNC 入口）。
+- **AI 分析 API（多 Agent 协作）**：不新增 `src/` 模块（保持部署白名单），构建函数放 `src/domain.mjs`（不依赖 `web/`，Docker server 镜像可用）；提供 `GET /api/ai/manifest|snapshot|report`、`POST /api/ai/query|apply`；`snapshot` 带 `dataRev/ETag` 并支持 `If-None-Match` 304 与 `compact=1`；`apply` 用 `baseUpdatedAt` / `baseRev` 条件写，冲突默认整批 409 不写入，单事务 ≤500 条，server 模式逐条递增 `rev` 供 sync/pull 拉取；`X-Agent-Id` 回显便于多 Agent 识别；server 模式鉴权 `RM_AI_TOKEN` → `RM_BOT_TOKEN` → `RM_SYNC_TOKEN`，local 模式沿用本机 Host/Origin 校验免令牌；多 Agent 共享清单约定写入 tasks/projects，避免并发覆盖 settings.team。
+- **文档/表格智能导入**：坚持浏览器端纯函数解析（不上传、CSP 友好、可 Node 单测）：`web/js/table-import.js` 解析 CSV/TSV/Markdown/JSON/Excel(.xlsx)/Word(.docx) 表格并提供目标识别、列映射、规范化与记录转换；`web/js/import-dialog.js` 为导入向导 UI；支持任务/车辆/队员/预算/流水/报销/项目/加工商/赞助商/标准件/加工件 11 个目标；自动识别阈值设为 35%（低信息量表也可由用户手动选择）；零件导入直接合并到对应车辆记录的 `standardParts/machinedParts`，不新增集合。
+- **体验数据**：为用户现有的 live 数据库（data/rmmonitor.sqlite）回填了新种子字段（车辆 budget/standardParts/machinedParts/batchQuoteTotal/batchQuoteNote、加工商 favorite）并新增 1 台「英雄 H1 正式机（示例）」100% 在编车辆用于体验维护状态切换与采购汇总（可在界面删除）。
+- **待办候选（思考鱼 P1/P2）**：备赛日历/时间线、快捷键与快捷新建增强、备份恢复体验（restore 脚本 + JSON 导入）、耗材库存、值班/比赛 checklist、电池/机位、复盘记录、PWA 只读离线。
+
+## 2026-12-20 · STEP 真实曲线修复、外观个性化与全站排版优化（用户反馈 + 新需求）
+- **STEP 显示修复**：根因是原解析器只连 `EDGE_CURVE` 端点直线，整圆边（起止顶点相同）被丢、圆弧变弦、B 样条变控制多边形，且 bbox 被未引用控制点/轴心撑偏。改造 `web/js/cad-viewer.js`：新增 `DIRECTION/VECTOR/AXIS2_PLACEMENT_3D/LINE/CIRCLE/ELLIPSE/POLYLINE/B_SPLINE_CURVE(_WITH_KNOTS/_BEZIER)` 收集与曲线采样（整圆 32 段、圆弧按角度与 `same_sense` 自适应 2–48 段、B 样条 de Boor 8–48 点、有理样条权重忽略）；bbox 只统计边/三角形引用点；投影 fit 改用 bbox 8 角点旋转范围并扁平化缓冲；绘制仍 16 桶批量 path。用 Downloads 里 14 个真实 SolidWorks STEP 验证：大 yaw 齿轮 629→9857 边、R6-Lower 3330→12272 边、摩擦轮 42→462 边（圆孔/齿轮齿形恢复），tests/cad-viewer 26/26。
+- **外观与个性化**：新增 `web/js/appearance.js` + `web/css/pages/appearance.css`；配置存浏览器 `localStorage['rm.appearance.v1']`（不走后端、不同步/导出）：6 套纯 CSS 背景预设（极光深空/工程网格/工程蓝图/碳纤维/等距网格/无背景）+ 本地图片上传（Canvas 压缩、dataURL、模糊 0–16px、暗化 0–80%、体积上限 12MB）+ 6 种强调色（天蓝/星云紫/极光绿/熔岩橙/霓虹粉/深海青，深浅主题各一套 token）+ 舒适/紧凑密度；通过 `html[data-accent]/[data-density]` 与 `body.has-app-bg` 发光层生效；入口：快捷操作面板、设置页「外观与个性化」按钮、命令面板动作。
+- **车辆自定义**：`vehicles.icon`（16 种内置图标）+ `vehicles.tone`（6 种主题色）可选；`vehicle-model.js` 新增 `VEHICLE_ICON_OPTIONS / VEHICLE_TONE_OPTIONS / vehicleVisual`（缺省按车型映射：英雄 shield/accent、步兵 target/cyan、哨兵 radar/violet、工程 wrench/amber、空中 rocket/pink）；车辆页支持弹窗自定义图标与颜色、负责人下拉快速切换、表单增加显示顺序 `order`；选择器/详情/进度矩阵/维护页/采购中心/命令面板统一生效。
+- **全站排版优化（依据 layout-audit 审计）**：`.widget-grid` 改 stretch 使图表卡片等高；表格表头 11px；表单恢复 `:focus-visible` 2px 焦点环；`.quick-action.disabled` 样式；顶栏新增响应式规则（≤1240 隐藏日期、≤640 隐藏快捷启动、390px 无横向溢出）；车辆选择栏改为可换行 + 新增车辆按钮 primary；维护页 `.ms-grid` 改 auto-fit 单卡铺满、刷新降为次按钮；加工商 5 个 KPI 在 3 列时末卡跨 2 列；成员卡单列断点 900→820；打印设备 ID 字号/对比度提升。未做项（审计建议留后续）：导航顺序/隐藏、表格列显隐、日期/金额格式、顶栏快捷项自定义、备份恢复 UI、PWA 离线。
