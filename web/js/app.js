@@ -869,6 +869,10 @@ async function boot() {
     window.addEventListener('rm:data', () => {
       applyTheme();
       updateChrome();
+      /* 大屏 / 任务 / 文档由浏览器 Markdown Vault 独立管理数据并监听 Vault 变更，
+         后台数据刷新（打印机 MQTT 进度、定时拉取等）不应重建页面，避免文档被重置到最近编辑的文档 */
+      const name = parseHash().name;
+      if (name === 'docs' || name === 'tasks' || name === 'display') return;
       renderRoute({ preserveScroll: true });
     });
     window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => {

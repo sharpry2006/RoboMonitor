@@ -695,6 +695,8 @@ export async function render(root, ctx) {
   async function flushPendingSave() {
     if (!alive) return { ok: true };
     if (!S.current || !S.draft) return { ok: true };
+    /* 未编辑且无待保存修改：不要用编辑器规范化结果（如末尾换行）触发无意义保存，避免更新时间/排序被意外改变 */
+    if (!editorTouched && !S.saving && !isDirty()) return { ok: true };
     syncDraftBodyFromEditor();
     if (S.saving) await waitForSaving();
     if (!alive) return { ok: false, error: '页面已关闭' };
