@@ -30,3 +30,8 @@
 - **文档同步**：README 全面对齐现状（V2 三支柱 / WYSIWYG / 认证角色 / 赛季与归档 / 15 路由功能地图 / 架构与项目结构 / 测试基线 / 已知限制）；`docs/V2-PROPOSAL.md` 验收清单勾选并注明 P0 交付；`docs/CONTRACT.md` §2 文件所有权改为单主控、§3 说明 Vault 独立性、§9 补 `RM_AI_TOKEN`、§11 补认证/AI/V2 测试覆盖；`AGENTS.md` 与 `spec/collaboration.md` 清理已结束的 dsh 团队协作说明。
 - **Git 与忽略规则**：用户授权后初始化 Git 仓库（默认分支 `main`，初始提交 `387dd98`，130 文件）。跟踪项目源码、文档、测试与 `.vibeboss-memory/`；忽略 `data/`、`.env`、`*.sqlite*`、`.vibeboss/`、`.tmp_analog/`、`.vault-check.out`。空文件 `.vault-check.out` 已删除；`.tmp_analog/`（44 MB 无关 PDF/截图/脚本）仅忽略不删除，是否删除待用户确认。
 - **文档同步纪律**：每次页面、接口、环境变量或测试基线变化都同步更新 `README.md`、`docs/API.md`、`docs/CONTRACT.md`（必要时 `docs/V2-PROPOSAL.md`）；文档不写密钥/真实令牌。当前基线保持 261 项测试 / `check-web` 38 模块·157 导入·26 资源 / `integration-sync` 19/19。
+
+## 2026-12-21 · P1 编辑器增强：表格行列增删（逐步推进 C）
+- **纯函数与测试**：`web/js/rich-editor.js` 导出 `insertTableRow/removeTableRow/insertTableColumn/removeTableColumn`：返回新 table block、不修改入参，保持矩形与列对齐，最少 1 行 1 列、最多 32 列，非法操作返回 null；`tests/rich-editor.test.mjs` 新增第 15 项，全量 262/262 通过。
+- **表格工具条**：表格块 DOM 改为 `.re-table-wrap > .re-table-tools + .re-table-scroll > table`；工具条按钮 `data-table-action`（add-row/add-col/del-row/del-col）以当前单元格为基准（下方插行/右侧插列/删除当前行列）；`mousedown` preventDefault 保留单元格选区，操作后重建表格并聚焦目标单元格；只读隐藏工具条并拒绝操作；`docs.css` 新增 `.re-table-tool*` 样式。
+- **验证**：无头 Chrome CDP 实测通过（＋行/＋列/－行/－列、Markdown 对齐保留、焦点落位、onChange、只读不改变内容、无控制台错误）；提交 `fc44bf7`。
