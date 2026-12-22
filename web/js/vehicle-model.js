@@ -247,6 +247,9 @@ export function normalizePart(raw, kind = 'standard', options = {}) {
     supplierName: text(source.supplierName),
     link: text(source.link),
     note: text(source.note),
+    reimbId: text(source.reimbId),
+    txnId: text(source.txnId),
+    purchased: source.purchased === true,
   };
 
   if (!part.id) {
@@ -302,12 +305,14 @@ export function normalizeVehicleExtended(vehicle, today = '', tasks = undefined)
   const ownerIds = hasOwnerIds ? [...new Set(rawOwnerIds)] : (legacyOwnerId ? [legacyOwnerId] : []);
   const ownerId = hasOwnerIds ? (ownerIds[0] || '') : legacyOwnerId;
   const modules = normalizeModules(source.modules);
+  const checklist = normalizeChecklist(source.checklist);
 
   return {
     ...source,
     ownerId,
     ownerIds,
     modules,
+    checklist,
     budget,
     standardParts,
     machinedParts,
@@ -490,8 +495,104 @@ export function partsSummary(vehicle, manufacturers = []) {
   };
 }
 
-// 车辆预算汇总
-export function vehicleFinance(vehicle, transactions = []) {
+/* --------------------------------------------------------------------------
+   出赛检录清单（挂在 vehicles.checklist[]，按模板补齐、不新增同步集合）
+   -------------------------------------------------------------------------- */
+
+export const PRE_MATCH_CHECKLIST_TEMPLATE = Object.freeze([
+  { id: 'battery-ready', label: '电池满电并携带备用电池', group: '电控' },
+  { id: 'power-wiring', label: '电源线束与急停开关检查正常', group: '电控' },
+  { id: 'motor-test', label: '底盘电机与轮组运转测试通过', group: '机械' },
+  { id: 'fastener-check', label: '整车螺丝紧固与防松检查完成', group: '机械' },
+  { id: 'gimbal-limit', label: '云台限位与机械干涉检查通过', group: '机械' },
+  { id: 'shooter-test', label: '发射机构与供弹测试通过', group: '机械' },
+  { id: 'armor-referee', label: '装甲板与裁判系统模块固定牢靠', group: '硬件' },
+  { id: 'referee-link', label: '裁判系统供电、灯效与连接正常', group: '硬件' },
+  { id: 'vision-calibration', label: '视觉自瞄参数与相机标定复核', group: '算法' },
+  { id: 'serial-link', label: '主控与视觉串口通信联调通过', group: '算法' },
+  { id: 'spare-kit', label: '备件、工具与耗材打包齐备', group: '运营' },
+  { id: 'match-docs', label: '证件、检录表与赛程确认完成', group: '运营' },
+].map((item) => Object.freeze(item)));
+
+// 规范化检录清单：忽略非法项、按 id 去重合并勾选状态
+export function normalizeChecklist(list) {
+  const result = [];
+  const byId = new Map();
+  const usedIds = new Set();
+  for (const raw of asArray(list)) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const rawId = text(raw.id);
+    const label = text(raw.label);
+    if (!rawId && !label) continue;
+    let id = rawId;
+    if (!id) {
+      let n = result.length + 1;
+      while (usedIds.has(`item-${n}`)) n += 1;
+      id = `item-${n}`;
+    }
+    const done = raw.done === true || raw.checked === true;
+    const group = text(raw.group);
+    const existing = byId.get(id);
+    if (existing) {
+      if (done) existing.done = true;
+      if (!existing.label && label) existing.label = label;
+      if (!existing.group && group) existing.group = group;
+      continue;
+    }
+    const item = { id, label: label || '检查项', group, done };
+    usedIds.add(id);
+    byId.set(id, item);
+    result.push(item);
+  }
+  return result;
+}
+
+// 为车辆补齐/合并出赛检录模板：保留已有勾选状态并追加模板外自定义项（不修改入参）
+export function ensureChecklist(vehicle) {
+  const source = asObject(vehicle);
+  const existing = normalizeChecklist(source.checklist);
+  const byId = new Map(existing.map((item) => [item.id, item]));
+  const merged = [];
+  const seen = new Set();
+  for (const tpl of PRE_MATCH_CHECKLIST_TEMPLATE) {
+    const prev = byId.get(tpl.id);
+    merged.push({
+      id: tpl.id,
+      label: tpl.label,
+      group: tpl.group,
+      done: prev ? prev.done === true : false,
+    });
+    seen.add(tpl.id);
+  }
+  for (const item of existing) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push({ ...item });
+  }
+  return { ...source, checklist: merged };
+}
+
+export function checklistStats(list) {
+  const items = normalizeChecklist(list);
+  const total = items.length;
+  const done = items.filter((item) => item.done).length;
+  const pending = total - done;
+  const rate = total > 0 ? Math.round((done / total) * 100) : 0;
+  return { total, done, pending, rate, complete: total > 0 && done === total };
+}
+
+function isLinkedPurchasePart(part) {
+  if (!part || typeof part !== 'object') return false;
+  return part.purchased === true || text(part.reimbId) !== '' || text(part.txnId) !== '';
+}
+
+function isPendingReimbursementStatus(status) {
+  const value = text(status);
+  return value !== '已打款' && value !== '已驳回';
+}
+
+// 车辆预算汇总：已用 = 支出流水 + 在途报销；采购预估剔除已采购/已关联报销或流水的零件，避免重复计入
+export function vehicleFinance(vehicle, transactions = [], reimbursements = []) {
   const source = asObject(vehicle);
   const summary = partsSummary(source);
   const budget = round2(Math.max(0, toFiniteNumber(source.budget, 0)));
@@ -508,21 +609,46 @@ export function vehicleFinance(vehicle, transactions = []) {
   }
 
   const spent = round2(spentRaw);
-  const partsStandard = summary.standardTotal;
-  const partsMachined = summary.machinedTotal;
-  const partsTotal = summary.total;
-  const committed = round2(spent + partsTotal);
-  const remaining = round2(budget - committed);
+
+  let pendingRaw = 0;
+  if (vehicleId) {
+    for (const reimbursement of asArray(reimbursements)) {
+      if (!reimbursement || typeof reimbursement !== 'object') continue;
+      if (text(reimbursement.vehicleId) !== vehicleId) continue;
+      if (!isPendingReimbursementStatus(reimbursement.status)) continue;
+      pendingRaw += toFiniteNumber(reimbursement.amount, 0);
+    }
+  }
+  const pending = round2(pendingRaw);
+  const used = round2(spent + pending);
+
+  const estimateParts = (bucket) => {
+    let total = 0;
+    for (const item of asArray(bucket?.items)) {
+      if (isLinkedPurchasePart(item)) continue;
+      total += toFiniteNumber(item.subtotal, 0);
+    }
+    return round2(total);
+  };
+  const partsStandard = estimateParts(summary.standard);
+  const partsMachined = estimateParts(summary.machined);
+  const partsTotal = round2(partsStandard + partsMachined);
+  const committed = round2(used + partsTotal);
+  const remaining = round2(budget - used);
+  const estimatedRemaining = round2(budget - committed);
   const usageRate = budget > 0 ? Math.round((committed / budget) * 100) : 0;
 
   return {
     budget,
     spent,
+    pending,
+    used,
     partsStandard,
     partsMachined,
     partsTotal,
     committed,
     remaining,
+    estimatedRemaining,
     usageRate,
   };
 }

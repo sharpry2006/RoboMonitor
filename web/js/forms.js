@@ -10,6 +10,8 @@ import {
 const members = () => [...(state.data.members || [])].sort(byOrderThenId);
 const vehicles = () => [...(state.data.vehicles || [])].sort(byOrderThenId);
 const budgets = () => [...(state.data.budgets || [])].sort(byOrderThenId);
+const sponsors = () => [...(state.data.sponsors || [])].sort(byOrderThenId);
+const manufacturers = () => [...(state.data.manufacturers || [])].sort(byOrderThenId);
 
 const memberOptions = () => members().map((m) => ({ value: m.id, label: `${m.name}${m.role ? ` · ${m.role}` : ''}` }));
 const vehicleOptions = () => vehicles().map((v) => ({ value: v.id, label: `${v.name}${v.code ? ` #${v.code}` : ''}` }));
@@ -24,6 +26,8 @@ const moduleOptions = () => {
   return list;
 };
 const budgetOptions = () => budgets().map((b) => ({ value: b.id, label: b.name }));
+const sponsorOptions = () => sponsors().map((s) => ({ value: s.id, label: s.name || s.id }));
+const manufacturerOptions = () => manufacturers().map((m) => ({ value: m.id, label: m.name || m.id }));
 const simple = (values) => values.map((value) => ({ value, label: value }));
 
 const SCHEMAS = {
@@ -112,7 +116,7 @@ const SCHEMAS = {
     entity: '流水', icon: 'receipt', prefix: 'txn',
     defaults: () => ({
       title: '', amount: 0, type: '支出', budgetId: '', date: todayISO(),
-      handlerId: '', vehicleId: '', note: '',
+      handlerId: '', vehicleId: '', sponsorId: '', manufacturerId: '', note: '',
     }),
     fields: [
       { key: 'title', label: '事项', type: 'text', required: true, full: true, placeholder: '如 英雄底盘 CNC 加工（首批）' },
@@ -122,6 +126,8 @@ const SCHEMAS = {
       { key: 'date', label: '发生日期', type: 'date', required: true },
       { key: 'handlerId', label: '经办人', type: 'select', options: memberOptions, optional: true, optionalLabel: '未指定' },
       { key: 'vehicleId', label: '关联车辆', type: 'select', options: vehicleOptions, optional: true, optionalLabel: '不关联' },
+      { key: 'sponsorId', label: '赞助商（可选）', type: 'select', options: sponsorOptions, optional: true, optionalLabel: '不关联赞助商' },
+      { key: 'manufacturerId', label: '加工商（可选）', type: 'select', options: manufacturerOptions, optional: true, optionalLabel: '不关联加工商' },
       { key: 'note', label: '备注', type: 'textarea', full: true, placeholder: '发票、合同或转账信息……' },
     ],
   },
@@ -129,13 +135,14 @@ const SCHEMAS = {
     entity: '报销单', icon: 'receipt', prefix: 'reimb',
     defaults: () => ({
       title: '', applicantId: '', amount: 0, budgetId: '', status: '待审核',
-      submittedAt: todayISO(), invoiceCount: 1, note: '',
+      submittedAt: todayISO(), invoiceCount: 1, vehicleId: '', note: '',
     }),
     fields: [
       { key: 'title', label: '报销事项', type: 'text', required: true, full: true, placeholder: '如 英雄云台 CNC 加急件' },
       { key: 'applicantId', label: '申请人', type: 'select', options: memberOptions, optional: true, optionalLabel: '未指定' },
       { key: 'amount', label: '金额（元）', type: 'number', required: true, min: 0.01, step: 0.01, placeholder: '0' },
       { key: 'budgetId', label: '预算分类', type: 'select', options: budgetOptions, optional: true, optionalLabel: '未指定' },
+      { key: 'vehicleId', label: '关联车辆（可选）', type: 'select', options: vehicleOptions, optional: true, optionalLabel: '不关联车辆' },
       { key: 'status', label: '报销状态', type: 'select', options: simple(REIMB_STATUSES) },
       { key: 'submittedAt', label: '提交日期', type: 'date' },
       { key: 'invoiceCount', label: '发票张数', type: 'number', min: 0, step: 1 },
@@ -203,12 +210,13 @@ const SCHEMAS = {
     entity: '队伍信息', icon: 'flag', prefix: 'team',
     defaults: () => ({
       teamName: 'RoboMaster 战队', season: '2027 赛季', operationsProgress: 58,
-      goal: '区域赛 · 八强', motto: '',
+      goal: '区域赛 · 八强', motto: '', competitionDate: '',
     }),
     fields: [
       { key: 'teamName', label: '队伍名称', type: 'text', required: true, placeholder: '例如：XX 大学 RoboMaster 战队' },
       { key: 'season', label: '赛季', type: 'text', placeholder: '2027 赛季' },
       { key: 'goal', label: '赛季目标', type: 'text', placeholder: '区域赛 · 八强' },
+      { key: 'competitionDate', label: '比赛日 / 倒计时目标日期', type: 'date' },
       { key: 'operationsProgress', label: '队伍运营进度', type: 'range', min: 0, max: 100, step: 1, suffix: '%' },
       { key: 'motto', label: '战队口号', type: 'textarea', full: true, placeholder: '一句话写给整个赛季……' },
     ],

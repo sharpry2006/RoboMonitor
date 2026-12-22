@@ -1,14 +1,26 @@
 import { api } from './api.js';
 import { computeSummary } from './domain.js';
 import {
-  defaultModulesForType, normalizeModules, normalizeVehicleExtended, vehicleOverallWithTasks,
+  checklistStats, defaultModulesForType, ensureChecklist, normalizeChecklist, normalizeModules,
+  normalizeVehicleExtended, vehicleOverallWithTasks,
 } from './vehicle-model.js';
 import {
   COLLECTIONS, clamp, num, round, taskAssigneeIds, todayISO, uid,
 } from './utils.js';
 
 const SEASON_SCOPED = ['vehicles', 'tasks', 'members', 'budgets', 'transactions', 'reimbursements', 'projects', 'manufacturers', 'sponsors'];
+const TASK_GRANULARITIES = ['day', 'week', 'month', 'season'];
 export const DEFAULT_SEASON_ID = 'season-default';
+
+function normalizeTags(value) {
+  if (Array.isArray(value)) {
+    return [...new Set(value.map((item) => String(item ?? '').trim()).filter(Boolean))];
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return [...new Set(value.split(/[,，\s]+/).map((item) => item.trim()).filter(Boolean))];
+  }
+  return [];
+}
 
 function emptyCollections() {
   return Object.fromEntries(COLLECTIONS.map((name) => [name, []]));
@@ -225,6 +237,12 @@ function normalizeRecord(collection, id, data) {
     const assignees = taskAssigneeIds(next);
     next.assigneeIds = assignees;
     next.ownerId = assignees[0] || '';
+    const granularity = String(next.granularity ?? '').trim();
+    if (TASK_GRANULARITIES.includes(granularity)) next.granularity = granularity;
+    else delete next.granularity;
+    if (next.tags !== undefined) next.tags = normalizeTags(next.tags);
+    if (next.source !== undefined) next.source = String(next.source ?? '').trim();
+    if (next.sourceId !== undefined) next.sourceId = String(next.sourceId ?? '').trim();
     if (!Array.isArray(next.updates)) delete next.updates;
   } else if (collection === 'vehicles') {
     const progress = { ...(next.progress || {}) };
@@ -238,11 +256,19 @@ function normalizeRecord(collection, id, data) {
       : (next.ownerId ? [String(next.ownerId).trim()] : []);
     next.ownerIds = [...new Set(rawOwners)];
     next.ownerId = next.ownerIds[0] || '';
+    next.checklist = normalizeChecklist(next.checklist);
     return normalizeVehicleExtended(next, undefined, state.data.tasks || []);
   } else if (collection === 'members') {
     next.order = num(next.order, 99);
-  } else if (collection === 'settings' && id === 'team') {
-    next.operationsProgress = clamp(round(num(next.operationsProgress)), 0, 100);
+  } else if (collection === 'reimbursements') {
+    next.vehicleId = String(next.vehicleId ?? '').trim();
+  } else if (collection === 'transactions') {
+    for (const key of ['sponsorId', 'manufacturerId', 'source']) {
+      if (next[key] !== undefined && next[key] !== null) next[key] = String(next[key]).trim();
+    }
+  } else if (collection === 'settings') {
+    if (id === 'team') next.operationsProgress = clamp(round(num(next.operationsProgress)), 0, 100);
+    if (next.competitionDate !== undefined) next.competitionDate = String(next.competitionDate ?? '').trim();
   } else if (collection === 'projects') {
     next.progress = clamp(round(num(next.progress)), 0, 100);
   }
@@ -302,7 +328,7 @@ async function saveReimbursement(id, data) {
       budgetId: next.budgetId || '',
       date: next.paidAt || todayISO(),
       handlerId: next.applicantId || '',
-      vehicleId: '',
+      vehicleId: next.vehicleId || '',
       note: next.note || '',
       source: 'reimbursement',
       reimbursementId: id,
@@ -587,4 +613,190 @@ export async function updateSeasonArchive(seasonId, archiveNote) {
   const team = { ...info.team, id: 'team', seasons, activeSeasonId: info.activeSeasonId };
   await putRecord('settings', 'team', team);
   await refreshData('season');
+}
+
+/* --------------------------------------------------------------------------
+   跨页业务联动辅助（供 Batch 2B 页面一行调用）
+   -------------------------------------------------------------------------- */
+
+/**
+ * 赞助到账 → 收入流水：仅在用户点击时调用；确定性 ID `spo-<sponsorId>`，重复调用即更新。
+ * 仅支持 type === '现金' 且 received > 0。
+ */
+export async function syncSponsorTransaction(sponsor) {
+  if (!sponsor || typeof sponsor !== 'object' || !String(sponsor.id ?? '').trim()) {
+    throw new Error('缺少赞助商信息，无法生成到账流水');
+  }
+  if (sponsor.type !== '现金') {
+    throw new Error('仅「现金」类赞助可以生成到账流水');
+  }
+  const amount = num(sponsor.received, 0);
+  if (!(amount > 0)) {
+    throw new Error('请先填写已到账金额（需大于 0）再生成收入流水');
+  }
+  const sponsorId = String(sponsor.id).trim();
+  const id = `spo-${sponsorId}`;
+  const existing = (state.data.transactions || []).find((item) => item.id === id) || {};
+  const sponsorName = String(sponsor.name ?? '').trim() || '未命名赞助商';
+  const record = {
+    ...existing,
+    title: existing.title || `赞助到账 · ${sponsorName}`,
+    amount,
+    type: '收入',
+    budgetId: existing.budgetId || '',
+    date: String(sponsor.receivedAt ?? '').trim() || todayISO(),
+    handlerId: existing.handlerId || '',
+    vehicleId: existing.vehicleId || '',
+    note: existing.note || '',
+    sponsorId,
+    source: 'sponsor',
+  };
+  await saveRecord('transactions', id, record);
+  return id;
+}
+
+/**
+ * 创建 SQLite tasks 记录（关联来源/待办）并返回新任务 id。
+ * 支持 title, category, vehicleId, ownerId, assigneeIds, priority, dueDate, granularity, tags, source, sourceId, description。
+ */
+export async function createLinkedTask(input = {}) {
+  const source = input && typeof input === 'object' ? input : {};
+  const title = String(source.title ?? '').trim();
+  if (!title) throw new Error('任务标题不能为空');
+  const id = String(source.id ?? '').trim() || uid('tsk');
+  const assigneeIds = [...new Set(
+    (Array.isArray(source.assigneeIds) ? source.assigneeIds : [])
+      .map((item) => String(item ?? '').trim())
+      .filter(Boolean),
+  )];
+  const ownerId = String(source.ownerId ?? '').trim() || assigneeIds[0] || '';
+  if (ownerId && !assigneeIds.includes(ownerId)) assigneeIds.unshift(ownerId);
+  const priorityRaw = String(source.priority ?? '').trim();
+  const priority = ['高', '中', '低'].includes(priorityRaw) ? priorityRaw : '中';
+  const granularityRaw = String(source.granularity ?? '').trim();
+  const record = {
+    title,
+    category: String(source.category ?? '').trim() || '机械',
+    vehicleId: String(source.vehicleId ?? '').trim(),
+    ownerId,
+    assigneeIds,
+    priority,
+    dueDate: String(source.dueDate ?? '').trim(),
+    tags: normalizeTags(source.tags),
+    description: String(source.description ?? '').trim(),
+    status: '待开始',
+    progress: 0,
+  };
+  if (TASK_GRANULARITIES.includes(granularityRaw)) record.granularity = granularityRaw;
+  const sourceTag = String(source.source ?? '').trim();
+  const sourceId = String(source.sourceId ?? '').trim();
+  if (sourceTag) record.source = sourceTag;
+  if (sourceId) record.sourceId = sourceId;
+  await saveRecord('tasks', id, record);
+  return id;
+}
+
+/**
+ * 由车辆零件创建报销单并回写对应零件的 reimbId（防止重复发起），返回报销单 id。
+ * 未指定 parts/partIds 时默认选取仍未关联报销/流水的全部零件。
+ */
+export async function createReimbursementFromParts({
+  vehicle,
+  supplierName = '',
+  amount,
+  title = '',
+  budgetId = '',
+  parts = null,
+  partIds = null,
+  note = '',
+} = {}) {
+  const inputVehicle = vehicle && typeof vehicle === 'object' ? vehicle : {};
+  const vehicleId = String(inputVehicle.id ?? '').trim();
+  if (!vehicleId) throw new Error('缺少车辆信息，无法发起零件报销');
+  const normalized = normalizeVehicleExtended(inputVehicle);
+  const allParts = [...normalized.standardParts, ...normalized.machinedParts];
+  const isLinked = (part) => Boolean(String(part.reimbId ?? '').trim() || String(part.txnId ?? '').trim());
+  const requestedRaw = [];
+  if (Array.isArray(parts) && parts.length) {
+    for (const part of parts) requestedRaw.push(String(typeof part === 'string' ? part : part?.id ?? '').trim());
+  } else if (Array.isArray(partIds) && partIds.length) {
+    for (const id of partIds) requestedRaw.push(String(id ?? '').trim());
+  }
+  const requested = [...new Set(requestedRaw.filter(Boolean))];
+  let selected;
+  if (requested.length) {
+    const requestedSet = new Set(requested);
+    const candidates = allParts.filter((part) => requestedSet.has(String(part.id ?? '').trim()));
+    if (!candidates.length) throw new Error('未找到所选零件，请先保存车辆零件清单');
+    selected = candidates.filter((part) => !isLinked(part));
+    if (!selected.length) throw new Error('所选零件已关联报销或采购流水，请勿重复发起');
+  } else {
+    selected = allParts.filter((part) => !isLinked(part));
+    if (!selected.length) throw new Error('该车辆没有可发起报销的零件（可能已关联报销或采购流水）');
+  }
+  let finalAmount = num(amount, 0);
+  if (!(finalAmount > 0)) {
+    finalAmount = selected.reduce((sum, part) => sum + num(part.qty, 0) * num(part.unitPrice, 0), 0);
+  }
+  finalAmount = Math.round(finalAmount * 100) / 100;
+  if (!(finalAmount > 0)) throw new Error('报销金额必须大于 0');
+
+  const supplier = String(supplierName ?? '').trim();
+  const vehicleName = String(normalized.name ?? '').trim() || vehicleId;
+  const id = uid('reimb');
+  const partIdsSelected = selected.map((part) => String(part.id ?? '').trim()).filter(Boolean);
+  const record = {
+    title: String(title ?? '').trim() || `零件报销 · ${vehicleName}${supplier ? ` · ${supplier}` : ''}`,
+    applicantId: '',
+    amount: finalAmount,
+    budgetId: String(budgetId ?? '').trim(),
+    status: '待审核',
+    submittedAt: todayISO(),
+    invoiceCount: 1,
+    note: String(note ?? '').trim(),
+    vehicleId,
+    supplierName: supplier,
+    partIds: partIdsSelected,
+    source: 'parts',
+  };
+  await saveRecord('reimbursements', id, record);
+
+  const selectedIds = new Set(partIdsSelected);
+  const markParts = (list) => (Array.isArray(list) ? list : []).map((part) => (
+    part && selectedIds.has(String(part.id ?? '').trim()) ? { ...part, reimbId: id } : part
+  ));
+  await saveRecord('vehicles', vehicleId, {
+    ...normalized,
+    standardParts: markParts(normalized.standardParts),
+    machinedParts: markParts(normalized.machinedParts),
+  });
+  return id;
+}
+
+/**
+ * 为车辆补齐/合并出赛检录清单（按 id 去重并保留已有勾选状态）；已有完整模板时不重复写入。
+ * 返回 { id, changed, checklist, stats }。
+ */
+export async function ensurePreMatchChecklist(vehicle) {
+  const source = vehicle && typeof vehicle === 'object' ? vehicle : {};
+  const id = String(source.id ?? '').trim();
+  if (!id) throw new Error('缺少车辆信息，无法补齐出赛检录清单');
+  const current = (state.data.vehicles || []).find((item) => item.id === id) || {};
+  const base = {
+    ...current,
+    ...source,
+    checklist: Array.isArray(source.checklist)
+      ? source.checklist
+      : (Array.isArray(current.checklist) ? current.checklist : []),
+  };
+  const before = normalizeChecklist(base.checklist);
+  const merged = ensureChecklist(base);
+  const changed = JSON.stringify(before) !== JSON.stringify(merged.checklist);
+  if (changed) await saveRecord('vehicles', id, merged);
+  return {
+    id,
+    changed,
+    checklist: merged.checklist,
+    stats: checklistStats(merged.checklist),
+  };
 }

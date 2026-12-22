@@ -13,6 +13,7 @@ import {
   SOURCE_REGISTRY, VALID_SPANS, WIDGET_TYPES, createDefaultLayout, loadDashboardLayout,
   normalizeDashboardLayout, writeDashboardCache,
 } from '../dashboard-layout.js';
+import { buildAlerts } from '../insights.js';
 import {
   escapeHTML, fmtDate, fmtGrams, fmtMinutes, fmtMoney, fmtShortDate, memberName, budgetName,
   num, todayISO, daysUntil, uid,
@@ -1453,6 +1454,89 @@ function dashboardContentHTML(ctx) {
     ${tray}`;
 }
 
+function focusCountdownInfo(ctx) {
+  const settings = Array.isArray(ctx.data?.settings) ? ctx.data.settings : [];
+  const teamSettings = settings.find((item) => item && item.id === 'team') || {};
+  const rawSeasons = Array.isArray(teamSettings.seasons) && teamSettings.seasons.length
+    ? teamSettings.seasons
+    : (Array.isArray(ctx.state?.seasons) ? ctx.state.seasons : []);
+  const activeId = String(ctx.state?.activeSeasonId || teamSettings.activeSeasonId || '').trim();
+  const activeSeason = rawSeasons.find((season) => season && String(season.id) === activeId)
+    || rawSeasons.find((season) => season && season.status === 'active')
+    || {};
+  const competitionDate = String(teamSettings.competitionDate || '').trim();
+  const rawDate = competitionDate || String(activeSeason.endDate || '').trim();
+  if (!rawDate) return null;
+  const days = daysUntil(rawDate);
+  if (days === null) return null;
+  const source = competitionDate ? '比赛日' : '赛季结束';
+  if (days < 0) {
+    return { rawDate, days, tone: 'info', label: `比赛日已过 ${Math.abs(days)} 天`, source };
+  }
+  if (days === 0) return { rawDate, days, tone: 'danger', label: '比赛日就在今天', source };
+  const tone = days <= 3 ? 'danger' : days <= 7 ? 'warning' : 'accent';
+  return { rawDate, days, tone, label: `距比赛日 ${days} 天`, source };
+}
+
+function alertRouteHref(action) {
+  const route = String(action?.route || '').trim().replace(/^#?\/?/, '');
+  if (!route) return '';
+  const params = new URLSearchParams();
+  const query = action?.query && typeof action.query === 'object' ? action.query : {};
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null) continue;
+    const text = String(value).trim();
+    if (text) params.set(key, text);
+  }
+  const search = params.toString();
+  return `#/${route}${search ? `?${search}` : ''}`;
+}
+
+function focusStripHTML(ctx) {
+  const countdown = focusCountdownInfo(ctx);
+  let alerts = [];
+  try {
+    const result = buildAlerts(ctx.data || {}, ctx.summary || null, { status: ctx.status || {} });
+    alerts = (Array.isArray(result?.items) ? result.items : [])
+      .filter((item) => item && item.action && item.action.type === 'route' && item.action.route)
+      .slice(0, 3);
+  } catch (_) {
+    alerts = [];
+  }
+  const levelMeta = {
+    danger: { label: '紧急', iconName: 'alert' },
+    warning: { label: '关注', iconName: 'alert' },
+    info: { label: '提示', iconName: 'info' },
+  };
+  const alertHTML = alerts.map((item) => {
+    const href = alertRouteHref(item.action);
+    if (!href) return '';
+    const level = ['danger', 'warning', 'info'].includes(item.level) ? item.level : 'info';
+    const meta = levelMeta[level];
+    return `<a class="dash-focus-item is-${level}" href="${escapeHTML(href)}" title="${escapeHTML(item.detail || item.title || '')}">
+      <span class="dash-focus-ico" aria-hidden="true">${icon(item.icon || meta.iconName, 13)}</span>
+      <span class="dash-focus-text">${escapeHTML(item.title || '待处理')}</span>
+      <span class="dash-focus-level">${escapeHTML(meta.label)}</span>
+      ${icon('chevronRight', 12, 'dash-focus-arrow')}
+    </a>`;
+  }).filter(Boolean).join('');
+  if (!countdown && !alertHTML) return '';
+  const countdownHTML = countdown
+    ? `<div class="dash-focus-count is-${countdown.tone}">
+        ${icon('flag', 13)}
+        <b>${escapeHTML(countdown.label)}</b>
+        <small>${escapeHTML(countdown.source)} ${escapeHTML(countdown.rawDate)}</small>
+      </div>`
+    : '';
+  return `<section class="dash-focus" aria-label="本周焦点">
+    <div class="dash-focus-lead">
+      <span class="dash-focus-kicker">${icon('target', 14)}本周焦点</span>
+      ${countdownHTML}
+    </div>
+    ${alertHTML ? `<div class="dash-focus-list">${alertHTML}</div>` : ''}
+  </section>`;
+}
+
 function pageHTML(ctx) {
   const team = ctx.summary.team;
   const launchActions = `
@@ -1465,6 +1549,7 @@ function pageHTML(ctx) {
     subtitle: `${escapeHTML(team.teamName)} · ${escapeHTML(team.season)} · 一屏掌握研发进度、预算健康、队员负荷与制造状态。`,
     actions: launchActions,
   })}
+  ${focusStripHTML(ctx)}
   <div data-dash-content></div>`;
 }
 

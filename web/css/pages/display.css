@@ -408,8 +408,8 @@
 .display-main {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.35fr);
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto;
   gap: clamp(10px, 0.9vw, 18px);
   min-height: 0;
 }
@@ -1382,5 +1382,516 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Team overview / competition countdown / status strip
+   -------------------------------------------------------------------------- */
+
+.display-team {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 0.7vw, 14px);
+  min-width: 0;
+}
+
+.display-team-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: clamp(10px, 1vw, 20px);
+  padding: clamp(10px, 0.9vw, 16px) clamp(12px, 1vw, 20px);
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  min-width: 0;
+}
+
+.display-team-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: clamp(11px, 0.8vw, 13px);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.display-team-label .icon {
+  color: var(--accent);
+}
+
+.display-team-goal-wrap {
+  min-width: 0;
+}
+
+.display-team-goal {
+  margin-top: 4px;
+  font-family: var(--font-display);
+  font-size: clamp(16px, 1.35vw, 24px);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.display-team-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: clamp(11px, 0.8vw, 13px);
+}
+
+.display-team-motto {
+  max-width: 30ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.display-team-overall {
+  min-width: 0;
+}
+
+.display-team-overall-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.display-team-overall-value {
+  flex: none;
+  font-family: var(--font-display);
+  font-size: clamp(26px, 2.6vw, 44px);
+  font-weight: 680;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.display-team-overall-value small {
+  margin-left: 2px;
+  font-size: 0.42em;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.display-team-overall .progress {
+  flex: 1 1 80px;
+  min-width: 60px;
+}
+
+.display-countdown {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 6px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+  white-space: nowrap;
+}
+
+.display-countdown.tone-accent {
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: var(--accent-soft);
+}
+
+.display-countdown.tone-warning {
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+  background: var(--warning-soft);
+}
+
+.display-countdown.tone-danger {
+  border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+  background: var(--danger-soft);
+}
+
+.display-countdown-value {
+  font-family: var(--font-display);
+  font-size: clamp(16px, 1.4vw, 24px);
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.display-countdown.tone-warning .display-countdown-value {
+  color: var(--warning);
+}
+
+.display-countdown.tone-danger .display-countdown-value {
+  color: var(--danger);
+}
+
+.display-countdown.tone-neutral .display-countdown-value {
+  color: var(--text-2);
+}
+
+.display-countdown-date {
+  color: var(--text-3);
+  font-size: clamp(10px, 0.72vw, 12px);
+}
+
+.display-team-groups {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(8px, 0.7vw, 14px);
+  min-width: 0;
+}
+
+.display-group {
+  min-width: 0;
+  padding: clamp(8px, 0.7vw, 12px) clamp(10px, 0.8vw, 14px);
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.display-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.display-group-label {
+  color: var(--text-2);
+  font-size: clamp(11px, 0.8vw, 13px);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.display-group-value {
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: clamp(16px, 1.35vw, 22px);
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.display-group-value small {
+  margin-left: 1px;
+  font-size: 0.45em;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.display-brand-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-xs);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: clamp(10.5px, 0.78vw, 12.5px);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.display-brand-countdown .icon {
+  color: var(--accent);
+}
+
+.display-brand-countdown.tone-warning {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 36%, transparent);
+  background: var(--warning-soft);
+}
+
+.display-brand-countdown.tone-danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 36%, transparent);
+  background: var(--danger-soft);
+}
+
+.display-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.display-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-xs);
+  background: var(--surface-1);
+  color: var(--text-3);
+  font-size: clamp(10px, 0.74vw, 12px);
+  white-space: nowrap;
+}
+
+.display-status-pill b {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.display-status-pill.success {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 28%, transparent);
+  background: var(--success-soft);
+}
+
+.display-status-pill.success b {
+  color: var(--success);
+}
+
+.display-status-pill.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  background: var(--danger-soft);
+}
+
+.display-status-pill.danger b {
+  color: var(--danger);
+}
+
+/* --------------------------------------------------------------------------
+   Member workload / printers panel
+   -------------------------------------------------------------------------- */
+
+.display-member-load {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: clamp(10px, 0.74vw, 12px);
+}
+
+.display-member-load-text b {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.display-member-load-bar .progress {
+  height: 3px;
+}
+
+.display-printer-list {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 0.65vw, 12px);
+  min-width: 0;
+}
+
+.display-printer {
+  min-width: 0;
+  padding: clamp(9px, 0.75vw, 14px);
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+
+.display-printer.is-printing {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.display-printer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: clamp(5px, 0.45vw, 9px);
+}
+
+.display-printer-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.display-printer-ico {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: clamp(28px, 2.1vw, 36px);
+  height: clamp(28px, 2.1vw, 36px);
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--accent);
+}
+
+.display-printer-name-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.display-printer-name {
+  font-family: var(--font-display);
+  font-size: clamp(13px, 1.05vw, 18px);
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.display-printer-state {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-xs);
+  color: var(--text-3);
+  font-size: clamp(9.5px, 0.7vw, 11.5px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.display-printer-state.tone-accent {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  background: var(--accent-soft);
+}
+
+.display-printer-state.tone-success {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 26%, transparent);
+  background: var(--success-soft);
+}
+
+.display-printer-state.tone-neutral {
+  color: var(--text-3);
+  background: var(--surface-2);
+}
+
+.display-printer-pct {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  font-family: var(--font-display);
+  line-height: 1;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.display-printer-pct b {
+  font-size: clamp(20px, 1.8vw, 32px);
+  font-weight: 680;
+  letter-spacing: -0.04em;
+}
+
+.display-printer-pct small {
+  font-size: clamp(10px, 0.8vw, 13px);
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.display-printer-pct.accent {
+  color: var(--accent);
+}
+
+.display-printer-pct.success {
+  color: var(--success);
+}
+
+.display-printer-pct.neutral {
+  color: var(--text-3);
+}
+
+.display-printer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: clamp(5px, 0.45vw, 8px);
+  color: var(--text-3);
+  font-size: clamp(10px, 0.74vw, 12px);
+}
+
+/* --------------------------------------------------------------------------
+   Topbar competition countdown (rendered by app.js)
+   -------------------------------------------------------------------------- */
+
+.ctx-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-xs);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ctx-countdown[hidden],
+.topbar-context .ctx-sep[hidden] {
+  display: none;
+}
+
+.ctx-countdown.tone-warning {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 36%, transparent);
+  background: var(--warning-soft);
+}
+
+.ctx-countdown.tone-danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 36%, transparent);
+  background: var(--danger-soft);
+}
+
+@media (min-width: 2200px) {
+  .display-main {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: auto;
+  }
+}
+
+@media (max-width: 1100px) {
+  .display-team-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .display-team-groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .display-countdown {
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 560px) {
+  .display-team-groups {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

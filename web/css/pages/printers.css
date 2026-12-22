@@ -944,7 +944,7 @@
 
 .prt-table {
   width: 100%;
-  min-width: 1010px;
+  min-width: 1090px;
   table-layout: fixed;
   font-size: 12.5px;
 }
@@ -957,6 +957,7 @@
 .prt-col-est { width: 94px; }
 .prt-col-mat { width: 74px; }
 .prt-col-src { width: 132px; }
+.prt-col-act { width: 96px; }
 
 .prt-table th {
   position: static;
@@ -975,6 +976,24 @@
   text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.prt-table th.prt-col-act,
+.prt-table td.prt-cell-act {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.prt-job-totask {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.prt-job-totask.is-done {
+  color: var(--success);
+  opacity: 0.85;
 }
 
 .prt-table tbody tr:hover {

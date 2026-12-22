@@ -482,6 +482,221 @@ export function computeSummary(collections = {}, options = {}) {
 }
 
 /* ==========================================================================
+   只读脱敏大屏接口：/api/display
+   - 按当前活跃赛季过滤（与前端 store.js 的赛季规则同构）
+   - 严格白名单输出：绝不含预算 / 金额 / 联系方式 / 令牌等敏感字段
+   ========================================================================== */
+
+const DISPLAY_SEASON_SCOPED = Object.freeze([
+  'vehicles', 'tasks', 'members', 'budgets', 'transactions', 'reimbursements', 'projects', 'manufacturers', 'sponsors',
+]);
+const DISPLAY_TASK_GRANULARITIES = Object.freeze(['day', 'week', 'month', 'season']);
+const DISPLAY_PRIORITY_RANK = Object.freeze({ 高: 0, 中: 1, 低: 2 });
+
+function displayChecklistItemDone(item) {
+  return isPlainObject(item) && (item.done === true || item.checked === true);
+}
+
+/** 解析 settings.team.seasons 与 activeSeasonId；不存在/无效时返回 null（不做赛季过滤）。 */
+function displaySeasonContext(collections) {
+  const settingsList = list(collections, 'settings');
+  const team = settingsList.find((item) => item.id === 'team') || settingsList[0] || {};
+  const rawSeasons = Array.isArray(team.seasons) ? team.seasons : [];
+  const seasons = [];
+  const seen = new Set();
+  for (const item of rawSeasons) {
+    if (!isPlainObject(item)) continue;
+    const id = aiText(item.id);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    seasons.push({
+      id,
+      name: aiText(item.name),
+      status: item.status === 'archived' ? 'archived' : 'active',
+      startDate: aiText(item.startDate),
+      endDate: aiText(item.endDate),
+    });
+  }
+  const activeSeasonId = aiText(team.activeSeasonId);
+  if (!seasons.length || !activeSeasonId) return null;
+  const activeSeason = seasons.find((item) => item.id === activeSeasonId)
+    || seasons.find((item) => item.status === 'active')
+    || seasons[seasons.length - 1];
+  return {
+    activeSeasonId: activeSeason.id,
+    firstSeasonId: seasons[0].id,
+    activeSeason,
+    teamSetting: team,
+  };
+}
+
+function displayFilteredCollections(collections, season) {
+  const data = {};
+  for (const name of COLLECTIONS) {
+    const raw = collections?.[name];
+    const items = Array.isArray(raw) ? raw.filter((item) => isPlainObject(item) && item.deleted !== true) : [];
+    if (!season || name === 'settings' || !DISPLAY_SEASON_SCOPED.includes(name)) {
+      data[name] = items;
+    } else {
+      data[name] = items.filter((item) => (aiText(item.seasonId) || season.firstSeasonId) === season.activeSeasonId);
+    }
+  }
+  return data;
+}
+
+/**
+ * 构建只读脱敏的大屏数据（GET /api/display）。
+ * 返回字段严格白名单：team / vehicles / tasks / members / printers / updatedAt。
+ */
+export function buildDisplayPayload(collections = {}, options = {}) {
+  const opts = isPlainObject(options) ? options : {};
+  const now = opts.now instanceof Date && !Number.isNaN(opts.now.getTime()) ? opts.now : new Date();
+  const today = typeof opts.today === 'string' && opts.today ? opts.today : todayYmd(now);
+  const season = displaySeasonContext(collections);
+  const data = displayFilteredCollections(collections, season);
+  const summary = computeSummary(data, { today });
+  const teamSetting = data.settings.find((item) => item.id === 'team') || data.settings[0] || {};
+  const activeSeason = season?.activeSeason || null;
+  const memberNameById = new Map(data.members.map((member) => [aiText(member.id), aiText(member.name)]));
+
+  const team = {
+    teamName: aiText(summary.team?.teamName),
+    season: aiText(summary.team?.season) || aiText(activeSeason?.name),
+    goal: aiText(summary.team?.goal),
+    motto: aiText(summary.team?.motto),
+    competitionDate: aiText(teamSetting.competitionDate) || aiText(activeSeason?.endDate) || '',
+    operations: toFiniteNumber(summary.team?.operations, 0),
+    overall: toFiniteNumber(summary.team?.overall, 0),
+    groups: {
+      mechanical: toFiniteNumber(summary.team?.groups?.mechanical, 0),
+      electrical: toFiniteNumber(summary.team?.groups?.electrical, 0),
+      algorithm: toFiniteNumber(summary.team?.groups?.algorithm, 0),
+      hardware: toFiniteNumber(summary.team?.groups?.hardware, 0),
+    },
+  };
+
+  const vehicles = (summary.vehicles || []).map((vehicle) => {
+    const checklist = (Array.isArray(vehicle.checklist) ? vehicle.checklist : []).filter((item) => isPlainObject(item));
+    return {
+      id: aiText(vehicle.id),
+      name: aiText(vehicle.name),
+      code: aiText(vehicle.code),
+      type: aiText(vehicle.type),
+      icon: aiText(vehicle.icon),
+      tone: aiText(vehicle.tone),
+      status: aiText(vehicle.status),
+      overall: toFiniteNumber(vehicle.overall, 0),
+      progress: {
+        mechanical: clamp(round(toFiniteNumber(vehicle.progress?.mechanical, 0)), 0, 100),
+        electrical: clamp(round(toFiniteNumber(vehicle.progress?.electrical, 0)), 0, 100),
+        algorithm: clamp(round(toFiniteNumber(vehicle.progress?.algorithm, 0)), 0, 100),
+        hardware: clamp(round(toFiniteNumber(vehicle.progress?.hardware, 0)), 0, 100),
+      },
+      commissioned: vehicle.commissioned === true,
+      serviceStatus: aiText(vehicle.serviceStatus),
+      modules: (Array.isArray(vehicle.modules) ? vehicle.modules : []).map((module) => ({
+        id: aiText(module.id),
+        name: aiText(module.name),
+        progress: clamp(round(toFiniteNumber(module.progress, 0)), 0, 100),
+        manualProgress: clamp(round(toFiniteNumber(module.manualProgress, 0)), 0, 100),
+        drivenByTasks: module.drivenByTasks === true,
+        taskCount: Math.max(0, Math.round(toFiniteNumber(module.taskCount, 0))),
+        doneCount: Math.max(0, Math.round(toFiniteNumber(module.doneCount, 0))),
+      })),
+      checklistDone: checklist.filter(displayChecklistItemDone).length,
+      checklistTotal: checklist.length,
+    };
+  });
+
+  const taskStats = summary.tasks || {};
+  const taskItems = data.tasks
+    .slice()
+    .sort((a, b) => {
+      const pa = DISPLAY_PRIORITY_RANK[aiText(a.priority)] ?? 3;
+      const pb = DISPLAY_PRIORITY_RANK[aiText(b.priority)] ?? 3;
+      if (pa !== pb) return pa - pb;
+      const da = aiText(a.dueDate) || '9999-99-99';
+      const db = aiText(b.dueDate) || '9999-99-99';
+      return textCompare(da, db) || textCompare(a.id, b.id);
+    })
+    .map((task) => {
+      const assigneeIds = assigneeIdsOf(task);
+      const ownerId = aiText(task.ownerId) || assigneeIds[0] || '';
+      const granularity = aiText(task.granularity);
+      return {
+        id: aiText(task.id),
+        title: aiText(task.title),
+        vehicleId: aiText(task.vehicleId),
+        category: aiText(task.category),
+        ownerId,
+        ownerName: memberNameById.get(ownerId) || '',
+        assigneeIds,
+        status: aiText(task.status),
+        priority: aiText(task.priority),
+        progress: clamp(round(toFiniteNumber(task.progress, 0)), 0, 100),
+        dueDate: aiText(task.dueDate),
+        granularity: DISPLAY_TASK_GRANULARITIES.includes(granularity) ? granularity : '',
+      };
+    });
+  const tasks = {
+    total: toFiniteNumber(taskStats.total, 0),
+    todo: toFiniteNumber(taskStats.todo, 0),
+    doing: toFiniteNumber(taskStats.doing, 0),
+    review: toFiniteNumber(taskStats.review, 0),
+    done: toFiniteNumber(taskStats.done, 0),
+    blocked: toFiniteNumber(taskStats.blocked, 0),
+    overdue: toFiniteNumber(taskStats.overdue, 0),
+    completionRate: toFiniteNumber(taskStats.completionRate, 0),
+    items: taskItems,
+  };
+
+  const members = (summary.members || []).map((member) => ({
+    id: aiText(member.id),
+    name: aiText(member.name),
+    group: aiText(member.group),
+    role: aiText(member.role),
+    status: aiText(member.status),
+    avgProgress: clamp(round(toFiniteNumber(member.avgProgress, 0)), 0, 100),
+    taskCount: toFiniteNumber(member.taskCount, 0),
+    activeCount: toFiniteNumber(member.activeCount, 0),
+    doneCount: toFiniteNumber(member.doneCount, 0),
+    workloadPct: clamp(round(toFiniteNumber(member.workloadPct, 0)), 0, 100),
+  }));
+
+  const printerSummary = summary.printers || {};
+  const printers = {
+    total: toFiniteNumber(printerSummary.total, 0),
+    online: toFiniteNumber(printerSummary.online, 0),
+    printing: toFiniteNumber(printerSummary.printing, 0),
+    items: (Array.isArray(printerSummary.items) ? printerSummary.items : []).map((printer) => {
+      const percentage = typeof printer.percentage === 'number' && Number.isFinite(printer.percentage)
+        ? clamp(round(printer.percentage), 0, 100)
+        : null;
+      const remainingMinutes = typeof printer.remainingMinutes === 'number' && Number.isFinite(printer.remainingMinutes) && printer.remainingMinutes >= 0
+        ? round(printer.remainingMinutes)
+        : null;
+      return {
+        id: aiText(printer.id),
+        name: aiText(printer.name),
+        state: aiText(printer.state),
+        stateLabel: aiText(printer.stateLabel),
+        percentage,
+        remainingMinutes,
+      };
+    }),
+  };
+
+  return {
+    team,
+    vehicles,
+    tasks,
+    members,
+    printers,
+    updatedAt: nowIso(now),
+  };
+}
+
+/* ==========================================================================
    AI 分析接口（多 Agent 协作）的数据构建：/api/ai/*
    ========================================================================== */
 

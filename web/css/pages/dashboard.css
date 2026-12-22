@@ -1170,6 +1170,196 @@ a.dash-kpi:hover {
 }
 
 /* --------------------------------------------------------------------------
+   This-week focus strip (countdown + top alerts)
+   -------------------------------------------------------------------------- */
+
+.dash-focus {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-card);
+}
+
+.dash-focus-lead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.dash-focus-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.dash-focus-kicker .icon {
+  color: var(--accent);
+}
+
+.dash-focus-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 4px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--stroke);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.dash-focus-count b {
+  font-weight: 650;
+}
+
+.dash-focus-count small {
+  min-width: 0;
+  color: var(--text-3);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dash-focus-count.is-warning {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 28%, transparent);
+}
+
+.dash-focus-count.is-warning small {
+  color: var(--warning);
+  opacity: 0.82;
+}
+
+.dash-focus-count.is-danger {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+}
+
+.dash-focus-count.is-danger small {
+  color: var(--danger);
+  opacity: 0.85;
+}
+
+.dash-focus-count.is-accent {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.dash-focus-count.is-info {
+  color: var(--text-2);
+}
+
+.dash-focus-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  flex: 1 1 340px;
+  min-width: 0;
+}
+
+.dash-focus-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--stroke);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: 11.5px;
+  text-decoration: none;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.dash-focus-item:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+  border-color: var(--stroke-strong);
+  text-decoration: none;
+}
+
+.dash-focus-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--text-3);
+}
+
+.dash-focus-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+
+.dash-focus-level {
+  flex: none;
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dash-focus-arrow {
+  flex: none;
+  color: var(--text-3);
+}
+
+.dash-focus-item.is-danger .dash-focus-ico {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.dash-focus-item.is-danger .dash-focus-level {
+  color: var(--danger);
+}
+
+.dash-focus-item.is-warning .dash-focus-ico {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.dash-focus-item.is-warning .dash-focus-level {
+  color: var(--warning);
+}
+
+.dash-focus-item.is-info .dash-focus-ico {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* --------------------------------------------------------------------------
    Responsive
    -------------------------------------------------------------------------- */
 
@@ -1238,6 +1428,19 @@ a.dash-kpi:hover {
 
   .dash-printer-list {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dash-focus {
+    align-items: flex-start;
+    padding: 8px 10px;
+  }
+
+  .dash-focus-list {
+    flex: 1 1 100%;
+  }
+
+  .dash-focus-item {
+    flex: 1 1 100%;
   }
 
   .dash-vehicle-dims {

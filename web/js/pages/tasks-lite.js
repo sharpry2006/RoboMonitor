@@ -1,25 +1,29 @@
 /* ==========================================================================
    Tasks Lite · 轻量任务协作（飞书式「未完成 / 完成」）
-   数据层：Markdown Vault（web/js/vault.js）
+   数据层：SQLite state.data.tasks（唯一权威源，经 store.js 读写）
    --------------------------------------------------------------------------
    页面结构：
-   - 页头（标题/副标题 + 刷新 / 新建任务）+ 紧凑统计条 + 智能快捷添加栏
+   - 页头（标题/副标题 + 迁入旧本地任务 / 刷新 / 新建任务）+ 紧凑统计条 + 智能快捷添加栏
    - 单行工具栏：视图切换 / 状态 / 颗粒度 / 负责人 / 搜索 / 匹配计数
    - 内容区三种视图：按时间（日/周/月/赛季分组）、按负责人、按车辆
-   - 所有写操作乐观更新内存任务缓存与受影响区块，再异步落盘；失败回滚并 toast
-   - 禁止在保存 / vault 变化后整页重建 shell；外部变更仅局部重绘并保留滚动与焦点
+   - 勾选完成 → status: '已完成', progress: 100；取消完成 → status: '进行中', progress: 0
+   - 保护旧 Vault 数据：仅在检测到 Vault 中仍存在旧 type === 'task' 文件时显示迁入入口，
+     支持一键迁入 SQLite（按标题 + 负责人去重跳过）与下载 Markdown 备份，绝不静默删除旧文件
+   - 仅读视角 / 归档赛季禁用写入并提示
+   - 外部 rm:data 刷新只做局部更新，保留搜索框焦点、筛选与滚动位置
    ========================================================================== */
 
 import { icon } from '../icons.js';
 import {
   avatarHTML, confirmDialog, emptyHTML, openModal, pageHead, progressHTML, toast,
 } from '../ui.js';
+import { createLinkedTask, deleteRecord, onData, saveRecord } from '../store.js';
 import {
-  GROUPS, byOrderThenId, daysUntil, escapeHTML, fmtDate, percent, todayISO,
+  GROUPS, PRIORITIES, byOrderThenId, daysUntil, escapeHTML, fmtDate, percent,
+  taskAssigneeIds, todayISO, uid,
 } from '../utils.js';
 import {
-  createTask, deleteTask, getTask, initVault, listMembers, listTasks, listVehicles,
-  onVaultChange, refreshVault, seedFromLegacy, toggleTask, updateTask,
+  deleteFile, downloadText, initVault, listFiles, listMembers as listVaultMembers, parseTaskFile,
 } from '../vault.js';
 
 /* --------------------------------------------------------------------------
@@ -33,9 +37,15 @@ const GRANULARITIES = [
   { value: 'season', label: '赛季', full: '赛季', icon: 'flag' },
 ];
 const GRAN_MAP = Object.fromEntries(GRANULARITIES.map((item) => [item.value, item]));
-const PRIORITIES = ['高', '中', '低'];
 const PRIORITY_RANK = { 高: 0, 中: 1, 低: 2 };
 const PRIORITY_TONE = { 高: 'danger', 中: 'warning', 低: 'neutral' };
+const STATUS_META = {
+  待开始: { label: '待开始', tone: 'neutral' },
+  进行中: { label: '进行中', tone: 'accent' },
+  待验收: { label: '待验收', tone: 'warning' },
+  受阻: { label: '受阻', tone: 'danger' },
+  已完成: { label: '已完成', tone: 'success' },
+};
 const VIEW_VALUES = ['time', 'owner', 'vehicle'];
 const STATUS_VALUES = ['all', 'todo', 'done'];
 const QUICK_GRAN_TOKENS = {
@@ -43,6 +53,7 @@ const QUICK_GRAN_TOKENS = {
   今日: 'day', 本周: 'week', 本月: 'month',
   day: 'day', week: 'week', month: 'month', season: 'season',
 };
+const BARE_GRAN_TOKENS = new Set(['日', '周', '月', '赛季']);
 /* 中文输入法可能产生全角标记字符：仅在 token 开头归一化，避免误伤标题正文标点 */
 const FULLWIDTH_MARKERS = { '＠': '@', '＃': '#', '！': '!', '／': '/' };
 
@@ -83,12 +94,58 @@ function truncate(text, max = 20) {
 }
 
 function isDone(task) {
-  return task?.status === 'done';
+  return task?.status === '已完成' || task?.status === 'done';
 }
 
-function granOf(task) {
-  const value = String(task?.granularity || '');
-  return GRAN_MAP[value] ? value : 'week';
+function taskDue(task) {
+  return String(task?.dueDate ?? task?.due ?? '').trim();
+}
+
+function taskVehicleId(task) {
+  return String(task?.vehicleId ?? task?.vehicle ?? '').trim();
+}
+
+function taskModuleId(task) {
+  return String(task?.moduleId ?? task?.module ?? '').trim();
+}
+
+function endOfWeekISO(today) {
+  const base = new Date(`${today}T00:00:00`);
+  if (Number.isNaN(base.getTime())) return today;
+  const date = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  const weekday = date.getDay();
+  const offset = weekday === 0 ? 0 : 7 - weekday;
+  date.setDate(date.getDate() + offset);
+  return todayISO(date);
+}
+
+function endOfMonthISO(today) {
+  const base = new Date(`${today}T00:00:00`);
+  if (Number.isNaN(base.getTime())) return today;
+  return todayISO(new Date(base.getFullYear(), base.getMonth() + 1, 0));
+}
+
+/**
+ * 颗粒度：优先 task.granularity；为空时按 dueDate 智能归组：
+ * 已逾期 / 今天 / 明天 → day；本周内 → week；本月内 → month；更远 → season；无截止 → week。
+ */
+function granOf(task, today = todayISO()) {
+  const value = String(task?.granularity || '').trim();
+  if (GRAN_MAP[value]) return value;
+  const due = taskDue(task);
+  if (!due) return 'week';
+  const days = daysUntil(due, today);
+  if (days === null) return 'week';
+  if (days <= 1) return 'day';
+  if (due <= endOfWeekISO(today)) return 'week';
+  if (due <= endOfMonthISO(today)) return 'month';
+  return 'season';
+}
+
+function statusMeta(task) {
+  const raw = String(task?.status ?? '').trim();
+  if (STATUS_META[raw]) return STATUS_META[raw];
+  return { label: raw || '待开始', tone: 'neutral' };
 }
 
 function memberSignature(members) {
@@ -100,8 +157,7 @@ function sortedMembers(members) {
 }
 
 function assigneesOf(task) {
-  const raw = Array.isArray(task?.assignees) ? task.assignees : [];
-  return [...new Set(raw.map((id) => String(id ?? '').trim()).filter(Boolean))];
+  return taskAssigneeIds(task);
 }
 
 function resolvedAssignees(S, task) {
@@ -122,7 +178,7 @@ function findVehicleById(S, id) {
 }
 
 function findVehicleForTask(S, task) {
-  const key = String(task?.vehicle ?? '').trim();
+  const key = taskVehicleId(task);
   if (!key) return null;
   return S.vehicles.find((vehicle) => String(vehicle.id) === key
     || String(vehicle.name ?? '') === key
@@ -130,14 +186,14 @@ function findVehicleForTask(S, task) {
 }
 
 function findModuleForTask(vehicle, task) {
-  const key = String(task?.module ?? '').trim();
+  const key = taskModuleId(task);
   if (!key || !vehicle || !Array.isArray(vehicle.modules)) return null;
   return vehicle.modules.find((mod) => mod && typeof mod === 'object'
     && (String(mod.id) === key || String(mod.name ?? '') === key)) || null;
 }
 
 function dueMeta(task, today) {
-  const dueRaw = String(task?.due ?? '').trim();
+  const dueRaw = taskDue(task);
   if (!dueRaw) {
     return { tone: 'none', text: '未设截止', icon: 'calendar', overdue: false, title: '未设截止日期' };
   }
@@ -172,8 +228,8 @@ function compareTasks(a, b) {
   const doneA = isDone(a) ? 1 : 0;
   const doneB = isDone(b) ? 1 : 0;
   if (doneA !== doneB) return doneA - doneB;
-  const dueA = String(a?.due ?? '').trim() || '9999-12-31';
-  const dueB = String(b?.due ?? '').trim() || '9999-12-31';
+  const dueA = taskDue(a) || '9999-12-31';
+  const dueB = taskDue(b) || '9999-12-31';
   if (dueA !== dueB) return dueA < dueB ? -1 : 1;
   const priA = PRIORITY_RANK[a?.priority] ?? 9;
   const priB = PRIORITY_RANK[b?.priority] ?? 9;
@@ -181,7 +237,6 @@ function compareTasks(a, b) {
   return String(a?.title ?? '').localeCompare(String(b?.title ?? ''), 'zh-CN');
 }
 
-/** 基于 listTasks() 自行统计，避免依赖无参 getTaskStats 的行为。 */
 function computeStats(tasks, today) {
   const stats = {
     total: tasks.length, done: 0, todo: 0, rate: 0,
@@ -192,9 +247,10 @@ function computeStats(tasks, today) {
     const done = isDone(task);
     if (done) stats.done += 1;
     else stats.todo += 1;
-    stats.byGran[granOf(task)] += 1;
-    if (!done && task.due) {
-      const days = daysUntil(task.due, today);
+    stats.byGran[granOf(task, today)] += 1;
+    const due = taskDue(task);
+    if (!done && due) {
+      const days = daysUntil(due, today);
       if (days === null) continue;
       if (days < 0) stats.overdue += 1;
       else if (days === 0) stats.dueToday += 1;
@@ -300,6 +356,7 @@ function normText(value) {
  * 解析快捷输入：
  *   @姓名（可多个，匹配成员名 / id）  #组别 / 车辆名 / 模块名（车辆 > 模块 > 组别）
  *   !高 / !中 / !低                  /日 / /周 / /月 / /赛季（也接受 day/week/month/season）
+ *   也接受直接输入 日 / 周 / 月 / 赛季 作为颗粒度标记
  *   今天 / 明天 / 后天 / YYYY-MM-DD / M-D（或 M/D）
  * 其余文本合并为标题；仅由标记组成（无标题）时 title 为空，由调用方提示。
  * 无法匹配的 @ # ! / 标记会被忽略（不进入标题）。
@@ -392,6 +449,10 @@ export function parseQuickInput(raw, { members = [], vehicles = [], today = toda
       if (gran) result.granularity = gran;
       continue;
     }
+    if (BARE_GRAN_TOKENS.has(token)) {
+      result.granularity = QUICK_GRAN_TOKENS[token];
+      continue;
+    }
     const due = dateTokenToISO(token, today);
     if (due) {
       result.due = due;
@@ -405,15 +466,17 @@ export function parseQuickInput(raw, { members = [], vehicles = [], today = toda
   return result;
 }
 
-/** 乐观 toggle：返回翻转状态后的新任务对象（纯函数，导出供测试）。 */
+/**
+ * 乐观 toggle：勾选完成 → status: '已完成', progress: 100；
+ * 取消完成 → status: '进行中', progress: 0（纯函数，导出供测试）。
+ */
 export function optimisticToggle(task, doneBy = '', now = new Date().toISOString()) {
   if (!task || typeof task !== 'object') return null;
   const nextDone = !isDone(task);
   return {
     ...task,
-    status: nextDone ? 'done' : 'todo',
-    completedAt: nextDone ? now : '',
-    completedBy: nextDone ? String(doneBy || '') : '',
+    status: nextDone ? '已完成' : '进行中',
+    progress: nextDone ? 100 : 0,
     updatedAt: now,
   };
 }
@@ -438,7 +501,7 @@ function categoryOptionsHTML(selected) {
 }
 
 function priorityOptionsHTML(selected) {
-  return `<option value="">未设置</option>${PRIORITIES.map((value) => `<option value="${value}"${value === selected ? ' selected' : ''}>${escapeHTML(value)}</option>`).join('')}`;
+  return `<option value="">未设置</option>${PRIORITIES.map((value) => `<option value="${escapeHTML(value)}"${value === selected ? ' selected' : ''}>${escapeHTML(value)}</option>`).join('')}`;
 }
 
 function vehicleOptionsHTML(vehicles, selectedId, legacy = '') {
@@ -488,10 +551,6 @@ function statsBarHTML(stats) {
     <span class="tl-pill tl-pill-total" title="${escapeHTML(granTitle)}">共 <b>${stats.total}</b> 项</span>
   </div>
   <div class="tl-stats-bar" title="完成率 ${stats.rate}%">${progressHTML(stats.rate, { tone: 'success', size: 'thin', label: '任务完成率' })}</div>`;
-}
-
-function seedButtonInner(busy, label, size = 13) {
-  return `${icon(busy ? 'refresh' : 'sparkles', size)}<span>${escapeHTML(busy ? '正在生成…' : label)}</span>`;
 }
 
 function quickPreviewHTML(S, raw) {
@@ -548,10 +607,15 @@ function taskRowHTML(S, task, today, opts = {}) {
   const id = escapeHTML(String(task.id ?? ''));
   const title = String(task.title || '未命名任务');
   const titleEsc = escapeHTML(title);
+  const readOnly = Boolean(S.readOnly);
 
   const tags = [];
+  if (!done) {
+    const meta = statusMeta(task);
+    tags.push(`<span class="tl-tag tl-status tone-${meta.tone}" title="当前状态：${escapeHTML(meta.label)}">${escapeHTML(meta.label)}</span>`);
+  }
   if (opts.showGran) {
-    const gran = GRAN_MAP[granOf(task)];
+    const gran = GRAN_MAP[granOf(task, today)];
     tags.push(`<span class="tl-tag tl-gran tone-${gran.value}" title="时间颗粒度：${escapeHTML(gran.label)}">${icon(gran.icon, 10)}<span>${escapeHTML(gran.label)}</span></span>`);
   }
   if (task.priority) {
@@ -561,11 +625,11 @@ function taskRowHTML(S, task, today, opts = {}) {
   if (task.category) {
     tags.push(`<span class="tl-tag tl-tag-cat" title="组别：${escapeHTML(String(task.category))}">${escapeHTML(String(task.category))}</span>`);
   }
-  const vehicleText = vehicle ? (vehicle.name || '未命名车辆') : String(task.vehicle ?? '').trim();
+  const vehicleText = vehicle ? (vehicle.name || '未命名车辆') : taskVehicleId(task);
   if (vehicleText && !opts.hideVehicle) {
     tags.push(`<span class="tl-tag tl-tag-vehicle" title="关联车辆">${icon('car', 10)}<span>${escapeHTML(vehicleText)}</span></span>`);
   }
-  const moduleText = mod ? (mod.name || '未命名模块') : String(task.module ?? '').trim();
+  const moduleText = mod ? (mod.name || '未命名模块') : taskModuleId(task);
   if (moduleText) {
     tags.push(`<span class="tl-tag tl-tag-module" title="所属模块">${icon('layers', 10)}<span>${escapeHTML(moduleText)}</span></span>`);
   }
@@ -584,19 +648,23 @@ function taskRowHTML(S, task, today, opts = {}) {
   const metaHTML = (dueHTML || assigneeHTML)
     ? `<span class="tl-task-meta">${dueHTML}${assigneeHTML}</span>`
     : '';
+  const roAttr = readOnly ? ' disabled' : '';
+  const toggleTitle = readOnly ? '只读视图不可修改' : (done ? '标记为未完成' : '标记为完成');
+  const editTitle = readOnly ? '只读视图不可修改' : '编辑任务';
+  const deleteTitle = readOnly ? '只读视图不可修改' : '删除任务';
 
   return `<article class="tl-task${done ? ' is-done' : ''}${due.overdue && !done ? ' is-overdue' : ''}" data-task-id="${id}">
-    <button type="button" class="tl-check${done ? ' is-done' : ''}" role="checkbox" aria-checked="${done}" data-action="toggle-task" data-id="${id}" title="${done ? '标记为未完成' : '标记为完成'}" aria-label="${done ? '标记为未完成' : '标记为已完成'}：${titleEsc}">
+    <button type="button" class="tl-check${done ? ' is-done' : ''}" role="checkbox" aria-checked="${done}" data-action="toggle-task" data-id="${id}" title="${toggleTitle}" aria-label="${done ? '标记为未完成' : '标记为已完成'}：${titleEsc}"${roAttr}>
       <span class="tl-check-box">${done ? icon('check', 12) : ''}</span>
     </button>
     <div class="tl-task-main">
-      <button type="button" class="tl-task-title${done ? ' is-done' : ''}" data-action="edit-task" data-id="${id}" title="${titleEsc} · 点击编辑">${titleEsc}</button>
+      <button type="button" class="tl-task-title${done ? ' is-done' : ''}" data-action="edit-task" data-id="${id}" title="${titleEsc} · ${editTitle}"${roAttr}>${titleEsc}</button>
       ${tagsHTML}
       ${metaHTML}
     </div>
     <div class="tl-task-actions">
-      <button type="button" class="icon-btn sm tl-task-act" data-action="edit-task" data-id="${id}" title="编辑任务" aria-label="编辑任务：${titleEsc}">${icon('edit', 14)}</button>
-      <button type="button" class="icon-btn sm tl-task-act tl-act-danger" data-action="delete-task" data-id="${id}" title="删除任务" aria-label="删除任务：${titleEsc}">${icon('trash', 14)}</button>
+      <button type="button" class="icon-btn sm tl-task-act" data-action="edit-task" data-id="${id}" title="${editTitle}" aria-label="编辑任务：${titleEsc}"${roAttr}>${icon('edit', 14)}</button>
+      <button type="button" class="icon-btn sm tl-task-act tl-act-danger" data-action="delete-task" data-id="${id}" title="${deleteTitle}" aria-label="删除任务：${titleEsc}"${roAttr}>${icon('trash', 14)}</button>
     </div>
   </article>`;
 }
@@ -632,11 +700,12 @@ function timeGroupHTML(S, gran, items, today) {
   const todo = todoItems.length;
   const rate = percent(done, total);
   const key = `time:${gran.value}`;
+  const roAttr = S.readOnly ? ' disabled' : '';
   const todoHTML = todoItems.length
     ? `<div class="tl-task-list">${todoItems.map((task) => taskRowHTML(S, task, today)).join('')}</div>`
     : '';
   const emptyBlockHTML = total === 0
-    ? `<div class="tl-group-empty">${icon('inbox', 15)}<span>暂无${escapeHTML(gran.label)}颗粒度任务</span><button type="button" class="btn sm subtle" data-action="new-task" data-granularity="${gran.value}">${icon('plus', 13)}新建</button></div>`
+    ? `<div class="tl-group-empty">${icon('inbox', 15)}<span>暂无${escapeHTML(gran.label)}颗粒度任务</span><button type="button" class="btn sm subtle" data-action="new-task" data-granularity="${gran.value}"${roAttr}>${icon('plus', 13)}新建</button></div>`
     : '';
   const doneHTML = doneSectionHTML(key, doneItems.map((task) => taskRowHTML(S, task, today)).join(''), done);
   return `<section class="card tl-group tl-group-${gran.value}" data-block="${escapeHTML(key)}" aria-label="${escapeHTML(gran.full)}任务">
@@ -646,7 +715,7 @@ function timeGroupHTML(S, gran, items, today) {
         <h2 class="tl-group-title">${escapeHTML(gran.full)}</h2>
         <span class="tl-group-counts" title="未完成 ${todo} · 已完成 ${done}"><b>${todo}</b> 未完成${done ? ` · <span class="done">${done}</span> 已完成` : ''}</span>
         <span class="tl-group-rate" title="完成率 ${rate}%">${rate}%</span>
-        <button type="button" class="icon-btn sm tl-group-add" data-action="new-task" data-granularity="${gran.value}" title="在「${escapeHTML(gran.full)}」新建任务" aria-label="在「${escapeHTML(gran.full)}」新建${escapeHTML(gran.label)}任务">${icon('plus', 14)}</button>
+        <button type="button" class="icon-btn sm tl-group-add" data-action="new-task" data-granularity="${gran.value}" title="在「${escapeHTML(gran.full)}」新建任务" aria-label="在「${escapeHTML(gran.full)}」新建${escapeHTML(gran.label)}任务"${roAttr}>${icon('plus', 14)}</button>
       </div>
       ${progressHTML(rate, { tone: rate >= 100 && total > 0 ? 'success' : '', size: 'thin', label: `${gran.full}完成率` })}
     </header>
@@ -656,7 +725,7 @@ function timeGroupHTML(S, gran, items, today) {
 
 function timeViewHTML(S, list, today) {
   const columns = GRANULARITIES.map((gran) => {
-    const items = list.filter((task) => granOf(task) === gran.value);
+    const items = list.filter((task) => granOf(task, today) === gran.value);
     return timeGroupHTML(S, gran, items, today);
   });
   return `<div class="tl-time-grid">${columns.join('')}</div>`;
@@ -798,7 +867,7 @@ function vehicleCardHTML(S, vehicle, items, today) {
     const buckets = new Map(modules.map((mod) => [String(mod.id), []]));
     const loose = [];
     for (const task of items) {
-      const key = String(task.module ?? '').trim();
+      const key = taskModuleId(task);
       const mod = key
         ? modules.find((item) => String(item.id) === key || String(item.name ?? '') === key)
         : null;
@@ -869,32 +938,33 @@ function vehicleViewHTML(S, list, today) {
    -------------------------------------------------------------------------- */
 
 function membersNoticeHTML(S) {
-  const label = '从现有平台数据生成';
   return `<div class="card tl-notice-card">
     <span class="tl-notice-ico" aria-hidden="true">${icon('users', 17)}</span>
-    <div class="tl-notice-main"><b>还没有成员数据</b><span>可以先从现有平台数据生成初始成员与任务，再按负责人查看协作情况；也可以继续在「未指派」列中管理任务。</span></div>
-    <button type="button" class="btn sm${S.seeding ? ' is-loading' : ''}" data-action="seed-legacy" data-seed-label="${escapeHTML(label)}" data-seed-size="13"${S.seeding ? ' disabled' : ''}>${seedButtonInner(S.seeding, label, 13)}</button>
+    <div class="tl-notice-main"><b>还没有成员数据</b><span>可以先前往「队员进度」添加队员，再为任务分配负责人；当前仍可在「未指派」中管理任务。</span></div>
+    <a class="btn sm subtle" href="#/members">前往队员进度</a>
   </div>`;
 }
 
 function vehiclesNoticeHTML(S) {
-  const label = '从现有平台数据生成';
   return `<div class="card tl-notice-card">
     <span class="tl-notice-ico" aria-hidden="true">${icon('car', 17)}</span>
-    <div class="tl-notice-main"><b>还没有车辆数据</b><span>可以先从现有平台数据生成初始车辆与任务，或在「车辆与 3D」中创建车辆后为任务关联车辆与模块；这里会自动按整车 / 模块汇总任务进度。</span></div>
-    <button type="button" class="btn sm${S.seeding ? ' is-loading' : ''}" data-action="seed-legacy" data-seed-label="${escapeHTML(label)}" data-seed-size="13"${S.seeding ? ' disabled' : ''}>${seedButtonInner(S.seeding, label, 13)}</button>
+    <div class="tl-notice-main"><b>还没有车辆数据</b><span>先在「车辆与 3D」中创建车辆，之后为任务关联车辆与模块；这里会自动按整车 / 模块汇总任务进度。</span></div>
+    <a class="btn sm subtle" href="#/vehicles">前往车辆与 3D</a>
   </div>`;
 }
 
 function onboardingHTML(S) {
-  const label = '从现有平台数据生成初始任务';
+  const legacyBtn = S.legacy.length
+    ? `<button type="button" class="btn subtle" data-action="open-legacy">${icon('upload', 15)}<span>迁入旧本地任务（${S.legacy.length}）</span></button>`
+    : '';
+  const roAttr = S.readOnly ? ' disabled' : '';
   return `<div class="card tl-onboard">
     <div class="tl-onboard-art" aria-hidden="true">${icon('kanban', 24)}</div>
     <h2 class="tl-onboard-title">还没有任务</h2>
-    <p class="tl-onboard-text">任务会以 Markdown 文件保存在 Vault 中，可在「文档归档」查看与导出。可以在上方快捷输入栏直接输入任务（如 <code>@陈昊 #机械 !高 /周 明天 完成云台自检</code>），或从现有平台数据（旧任务、队员与车辆）生成一批初始任务。</p>
+    <p class="tl-onboard-text">任务统一保存在本地 SQLite 数据源，并会实时同步到进度跟踪、队员进度与对外大屏。可以在上方快捷输入栏直接输入任务（如 <code>@陈昊 #机械 !高 /周 明天 完成云台自检</code>），或新建任务。</p>
     <div class="tl-onboard-actions">
-      <button type="button" class="btn primary${S.seeding ? ' is-loading' : ''}" data-action="seed-legacy" data-seed-label="${escapeHTML(label)}" data-seed-size="15"${S.seeding ? ' disabled' : ''}>${seedButtonInner(S.seeding, label, 15)}</button>
-      <button type="button" class="btn subtle" data-action="new-task">${icon('plus', 15)}新建任务</button>
+      <button type="button" class="btn primary" data-action="new-task"${roAttr}>${icon('plus', 15)}<span>新建任务</span></button>
+      ${legacyBtn}
     </div>
   </div>`;
 }
@@ -903,16 +973,16 @@ function errorStateHTML(S) {
   return `<div class="card tl-onboard">
     <div class="tl-onboard-art is-danger" aria-hidden="true">${icon('alert', 24)}</div>
     <h2 class="tl-onboard-title">读取任务失败</h2>
-    <p class="tl-onboard-text">${escapeHTML(S.loadError || '无法读取 Vault 中的任务数据，请稍后重试。')}</p>
+    <p class="tl-onboard-text">${escapeHTML(S.loadError || '无法读取任务数据，请稍后重试。')}</p>
     <div class="tl-onboard-actions">
-      <button type="button" class="btn primary" data-action="refresh">${icon('refresh', 15)}重新加载</button>
-      <button type="button" class="btn subtle" data-action="new-task">${icon('plus', 15)}新建任务</button>
+      <button type="button" class="btn primary" data-action="refresh">${icon('refresh', 15)}<span>重新加载</span></button>
+      <button type="button" class="btn subtle" data-action="new-task"${S.readOnly ? ' disabled' : ''}>${icon('plus', 15)}<span>新建任务</span></button>
     </div>
   </div>`;
 }
 
 function errorNoticeHTML(S) {
-  return `<div class="notice tl-error-notice" role="status">${icon('alert', 15)}<div><span>读取 Vault 失败：${escapeHTML(S.loadError || '未知错误')}，当前显示的是上次读取的数据。</span><button type="button" class="btn sm subtle" data-action="refresh">${icon('refresh', 13)}重试</button></div></div>`;
+  return `<div class="notice tl-error-notice" role="status">${icon('alert', 15)}<div><span>读取任务失败：${escapeHTML(S.loadError || '未知错误')}，当前显示的是上次读取的数据。</span><button type="button" class="btn sm subtle" data-action="refresh">${icon('refresh', 13)}重试</button></div></div>`;
 }
 
 function filteredEmptyHTML() {
@@ -931,6 +1001,8 @@ function filteredEmptyHTML() {
 
 function shellHTML(S) {
   const sig = escapeHTML(memberSignature(S.members));
+  const roAttr = S.readOnly ? ' disabled' : '';
+  const legacyCount = S.legacy.length;
   const quickHint = `<span class="tl-quick-hint-label">快捷语法</span>
     <span class="tl-qh-item"><code>@陈昊</code>负责人</span>
     <span class="tl-qh-item"><code>#机械</code>组别/车辆/模块</span>
@@ -941,21 +1013,22 @@ function shellHTML(S) {
     ${pageHead({
       eyebrow: 'WORKFLOW · TASKS',
       title: '任务协作',
-      subtitle: '轻量飞书式任务：只有「未完成 / 完成」两种状态；按日 / 周 / 月 / 赛季颗粒度布置，多负责人协作；所有任务以 Markdown 保存在 Vault，可在「文档归档」查看与导出。',
-      actions: `<button class="btn subtle" type="button" data-action="refresh" title="重新读取 Vault 中的任务">${icon('refresh', 15)}<span>刷新</span></button><button class="btn primary" type="button" data-action="new-task" title="新建任务（N）">${icon('plus', 15)}<span>新建任务</span></button>`,
+      subtitle: '轻量飞书式任务：只有「未完成 / 完成」两种状态；按日 / 周 / 月 / 赛季颗粒度布置，多负责人协作；所有任务统一保存在本地 SQLite 数据源，并实时同步到进度跟踪、队员进度与大屏。',
+      actions: `<button class="btn subtle tl-legacy-btn" type="button" data-action="open-legacy" id="tl-legacy-btn"${legacyCount ? '' : ' hidden'}>${icon('upload', 15)}<span>迁入旧本地任务（<b id="tl-legacy-count">${legacyCount}</b>）</span></button><button class="btn subtle" type="button" data-action="refresh" title="从服务端重新读取任务">${icon('refresh', 15)}<span>刷新</span></button><button class="btn primary" type="button" data-action="new-task" title="新建任务（N）"${roAttr}>${icon('plus', 15)}<span>新建任务</span></button>`,
     })}
+    <div class="tl-readonly" id="tl-readonly" role="status" hidden></div>
     <div class="tl-stats" id="tl-stats"></div>
     <form class="card tl-quick" id="tl-quick-form" autocomplete="off" novalidate>
       <div class="tl-quick-row">
         <span class="tl-quick-ico" aria-hidden="true">${icon('sparkles', 16)}</span>
         <div class="tl-quick-input-wrap">
-          <input class="input tl-quick-input" id="tl-quick-title" name="title" type="text" maxlength="160" placeholder="输入任务标题，可带 @负责人 #组别/车辆 !优先级 /颗粒度 日期，如：完成云台自检 @陈昊 #机械 !高 /周 明天" aria-label="快速添加任务（支持 @负责人 #组别或车辆 !优先级 /颗粒度 日期）" autocomplete="off" spellcheck="false">
+          <input class="input tl-quick-input" id="tl-quick-title" name="title" type="text" maxlength="160" placeholder="输入任务标题，可带 @负责人 #组别/车辆 !优先级 /颗粒度 日期，如：完成云台自检 @陈昊 #机械 !高 /周 明天" aria-label="快速添加任务（支持 @负责人 #组别或车辆 !优先级 /颗粒度 日期）" autocomplete="off" spellcheck="false"${roAttr}>
         </div>
         <label class="tl-quick-field" title="时间颗粒度">
           ${icon('layers', 13)}
-          <select class="select tl-quick-select" id="tl-quick-granularity" name="granularity" aria-label="时间颗粒度">${granularityOptionsHTML(ui.quickGran)}</select>
+          <select class="select tl-quick-select" id="tl-quick-granularity" name="granularity" aria-label="时间颗粒度"${roAttr}>${granularityOptionsHTML(ui.quickGran)}</select>
         </label>
-        <button class="btn primary tl-quick-btn" type="submit">${icon('plus', 14)}<span>添加</span></button>
+        <button class="btn primary tl-quick-btn" type="submit"${roAttr}>${icon('plus', 14)}<span>添加</span></button>
       </div>
       <div class="tl-quick-foot">
         <div class="tl-quick-hint">${quickHint}</div>
@@ -1047,7 +1120,7 @@ function taskFormHTML(S, init) {
     </div>
     <div class="field full">
       <label class="field-label" for="tl-f-desc"><span>描述 / 备注</span><span class="hint">支持 Markdown，可留空</span></label>
-      <textarea class="textarea tl-desc" id="tl-f-desc" name="description" rows="3" maxlength="4000" placeholder="补充任务目标、验收标准、注意事项…（Markdown 文本，会保存在任务 Markdown 文件中）">${escapeHTML(init.description)}</textarea>
+      <textarea class="textarea tl-desc" id="tl-f-desc" name="description" rows="3" maxlength="4000" placeholder="补充任务目标、验收标准、注意事项…（保存到 SQLite 任务记录）">${escapeHTML(init.description)}</textarea>
     </div>
   </form>`;
 }
@@ -1061,73 +1134,96 @@ export async function render(root, ctx) {
     tasks: [],
     members: [],
     vehicles: [],
+    legacy: [],
+    readOnly: false,
     loadError: '',
-    initError: '',
     disposed: false,
-    seeding: false,
     refreshing: false,
     quickBusy: false,
     composing: false,
     modalOpen: false,
-    externalPending: false,
+    pendingSync: false,
     internalWrite: 0,
-    reloadSeq: 0,
     searchTimer: 0,
-    changeTimer: 0,
     busy: new Set(),
     deleting: new Set(),
+    migratingLegacy: false,
     unsubscribe: null,
   };
   const controller = new AbortController();
   const listenOpts = { signal: controller.signal };
 
-  /* ---------------- Vault init & data loading ---------------- */
+  /* ---------------- SQLite state sync ---------------- */
 
-  async function loadInitial() {
-    try {
-      const [tasks, members, vehicles] = await Promise.all([listTasks({}), listMembers(), listVehicles()]);
-      S.tasks = normalizeList(tasks);
-      S.members = normalizeList(members);
-      S.vehicles = normalizeList(vehicles);
-      S.loadError = '';
-    } catch (error) {
-      S.loadError = errorMessage(error, '读取任务数据失败');
+  function readOnlyReason() {
+    if (ctx?.state?.viewingArchive) {
+      return `正在查看归档赛季「${ctx.state.viewSeasonName || '历史赛季'}」，任务视图为只读`;
     }
+    if (ctx?.state?.user?.role === 'viewer') return '当前账号为只读成员，不能修改任务';
+    return '';
   }
 
-  try {
-    await initVault();
-  } catch (error) {
-    S.initError = errorMessage(error, '初始化 Vault 失败');
+  function syncFromState() {
+    const state = ctx?.state || {};
+    const data = state.data || {};
+    S.tasks = normalizeList(data.tasks).map((task) => ({ ...task }));
+    S.members = normalizeList(data.members);
+    S.vehicles = normalizeList(data.vehicles);
+    S.readOnly = Boolean(state.viewingArchive) || state.user?.role === 'viewer';
+    S.loadError = '';
   }
-  await loadInitial();
-  if (S.disposed) return () => {};
 
-  sanitizeUI(S.members);
-  root.innerHTML = shellHTML(S);
-  paint();
-  bindEvents();
-  subscribeVault();
-
-  if (S.loadError) toast(`读取任务失败：${S.loadError}`, 'error');
-  else if (S.initError) toast(`Vault 初始化异常：${S.initError}`, 'warning');
-
-  return cleanup;
-
-  /* ---------------- Vault change subscription (external only) ---------------- */
-
-  function subscribeVault() {
+  /** 扫描浏览器 Vault 中仍残留的旧 type === 'task' 文件（只读检测，不删任何文件）。 */
+  async function scanLegacyVault() {
+    if (S.disposed) return;
+    let files = [];
     try {
-      const unsubscribe = onVaultChange(() => {
+      await initVault();
+      if (S.disposed) return;
+      files = listFiles();
+    } catch (_) {
+      S.legacy = [];
+      if (!S.disposed) syncToolbar();
+      return;
+    }
+    const legacy = [];
+    for (const entry of Array.isArray(files) ? files : []) {
+      if (!entry || !/\.md$/i.test(String(entry.path || ''))) continue;
+      const type = String(entry.data?.type || '').toLowerCase();
+      const isTaskFile = String(entry.path || '').startsWith('tasks/') || type === 'task';
+      if (!isTaskFile) continue;
+      try {
+        const parsed = parseTaskFile(entry.path, entry.content);
+        legacy.push({
+          path: String(entry.path),
+          id: String(parsed.id || ''),
+          data: parsed,
+          content: String(entry.content || ''),
+        });
+      } catch (_) { /* 单个旧任务文件解析失败不影响其它文件 */ }
+    }
+    if (S.disposed) return;
+    S.legacy = legacy;
+    syncToolbar();
+  }
+
+  function subscribeData() {
+    try {
+      const unsubscribe = onData(() => {
         if (S.disposed) return;
-        // 自身写入触发的同步事件：本地已乐观更新并对账，忽略以避免二次重绘闪烁
-        if (S.internalWrite > 0 || S.refreshing) return;
-        scheduleExternalSync();
+        if (S.internalWrite > 0) return;
+        if (hasOverlay() || S.modalOpen) {
+          S.pendingSync = true;
+          return;
+        }
+        S.pendingSync = false;
+        syncFromState();
+        sanitizeUI(S.members);
+        paint({ preserveContentFocus: true });
       });
       S.unsubscribe = typeof unsubscribe === 'function' ? unsubscribe : null;
     } catch (error) {
-      // 订阅失败不影响页面基本使用（手动刷新/操作后仍会重新读取）
-      console.warn('订阅 Vault 变更失败', error);
+      console.warn('订阅任务数据变更失败', error);
     }
   }
 
@@ -1144,58 +1240,25 @@ export async function render(root, ctx) {
     }
   }
 
-  function scheduleExternalSync() {
-    if (S.disposed) return;
-    window.clearTimeout(S.changeTimer);
-    S.changeTimer = window.setTimeout(() => {
-      S.changeTimer = 0;
-      if (S.disposed) return;
-      if (hasOverlay() || S.internalWrite > 0 || S.refreshing) {
-        S.externalPending = true;
-        return;
-      }
-      S.externalPending = false;
-      void syncFromVault({ silent: true, external: true });
-    }, 140);
-  }
-
   function flushDeferredSync() {
-    if (S.disposed || !S.externalPending) return;
-    if (hasOverlay() || S.internalWrite > 0) return;
-    S.externalPending = false;
-    scheduleExternalSync();
-  }
-
-  async function syncFromVault({ silent = false, toastOnError = false, external = false } = {}) {
-    if (S.disposed) return;
-    const seq = ++S.reloadSeq;
-    try {
-      const [tasks, members, vehicles] = await Promise.all([listTasks({}), listMembers(), listVehicles()]);
-      if (S.disposed || seq !== S.reloadSeq) return;
-      S.tasks = normalizeList(tasks);
-      S.members = normalizeList(members);
-      S.vehicles = normalizeList(vehicles);
-      S.loadError = '';
-    } catch (error) {
-      if (S.disposed || seq !== S.reloadSeq) return;
-      S.loadError = errorMessage(error, '读取任务数据失败');
-      if (toastOnError) toast(`读取任务失败：${S.loadError}`, 'error');
-      else if (!silent) toast(`读取任务失败：${S.loadError}`, 'warning');
-    }
-    if (S.disposed) return;
+    if (S.disposed || !S.pendingSync) return;
+    if (S.internalWrite > 0 || hasOverlay() || S.modalOpen) return;
+    S.pendingSync = false;
+    syncFromState();
     sanitizeUI(S.members);
-    paint({ preserveContentFocus: external });
+    paint({ preserveContentFocus: true });
   }
 
   /* ---------------- Filtering & block lookup ---------------- */
 
   function filteredTasks() {
     const query = ui.q.trim().toLowerCase();
+    const today = todayISO();
     const memberName = new Map(S.members.map((member) => [String(member.id), String(member.name || '').toLowerCase()]));
     return S.tasks.filter((task) => {
       if (ui.status === 'todo' && isDone(task)) return false;
       if (ui.status === 'done' && !isDone(task)) return false;
-      if (ui.granularity !== 'all' && granOf(task) !== ui.granularity) return false;
+      if (ui.granularity !== 'all' && granOf(task, today) !== ui.granularity) return false;
       const ids = assigneesOf(task);
       if (ui.assignee === 'none') {
         if (!isUnassigned(S, task)) return false;
@@ -1206,8 +1269,8 @@ export async function render(root, ctx) {
       const vehicle = findVehicleForTask(S, task);
       const mod = findModuleForTask(vehicle, task);
       const haystack = [
-        task.title, task.description, task.category, task.priority,
-        task.module, mod?.name, vehicle?.name, vehicle?.code, vehicle?.type,
+        task.title, task.description, task.category, task.priority, task.status, taskDue(task),
+        taskModuleId(task), mod?.name, vehicle?.name, vehicle?.code, vehicle?.type,
         ...(Array.isArray(task.tags) ? task.tags : []),
         ...ids, ...ids.map((id) => memberName.get(id) || ''),
       ].filter(Boolean).join(' ').toLowerCase();
@@ -1258,7 +1321,7 @@ export async function render(root, ctx) {
       const granValue = key.slice(5);
       const gran = GRAN_MAP[granValue];
       if (!gran) return '';
-      const items = list.filter((task) => granOf(task) === granValue);
+      const items = list.filter((task) => granOf(task, today) === granValue);
       return timeGroupHTML(S, gran, items, today);
     }
     if (key.startsWith('owner:')) {
@@ -1440,7 +1503,10 @@ export async function render(root, ctx) {
       }
     }
     const quickGran = root.querySelector('#tl-quick-granularity');
-    if (quickGran && quickGran.value !== ui.quickGran) quickGran.value = ui.quickGran;
+    if (quickGran) {
+      if (quickGran.value !== ui.quickGran) quickGran.value = ui.quickGran;
+      quickGran.disabled = Boolean(S.readOnly);
+    }
 
     const clearBtn = root.querySelector('.tl-clear-filters');
     if (clearBtn) clearBtn.hidden = !hasFilters();
@@ -1457,13 +1523,33 @@ export async function render(root, ctx) {
       refreshBtn.disabled = Boolean(S.refreshing);
       refreshBtn.setAttribute('aria-busy', S.refreshing ? 'true' : 'false');
     }
-    root.querySelectorAll('[data-action="seed-legacy"]').forEach((btn) => {
-      const busy = Boolean(S.seeding);
-      const label = btn.dataset.seedLabel || '从现有平台数据生成';
-      const size = Number(btn.dataset.seedSize) || 13;
-      btn.disabled = busy;
-      btn.classList.toggle('is-loading', busy);
-      btn.innerHTML = seedButtonInner(busy, label, size);
+
+    const roEl = root.querySelector('#tl-readonly');
+    if (roEl) {
+      const reason = S.readOnly ? readOnlyReason() : '';
+      roEl.hidden = !reason;
+      if (reason) roEl.innerHTML = `${icon('alert', 15)}<span>${escapeHTML(reason)}，已禁用新建、编辑、勾选与删除操作。</span>`;
+      else roEl.innerHTML = '';
+    }
+
+    const legacyBtn = root.querySelector('#tl-legacy-btn');
+    if (legacyBtn) {
+      const count = S.legacy.length;
+      legacyBtn.hidden = count === 0;
+      const countEl = legacyBtn.querySelector('#tl-legacy-count');
+      if (countEl) countEl.textContent = String(count);
+    }
+
+    const quickInput = root.querySelector('#tl-quick-title');
+    if (quickInput) quickInput.disabled = Boolean(S.readOnly);
+    const quickBtn = root.querySelector('.tl-quick-btn');
+    if (quickBtn) {
+      quickBtn.disabled = Boolean(S.quickBusy || S.readOnly);
+      quickBtn.classList.toggle('is-loading', Boolean(S.quickBusy));
+      quickBtn.innerHTML = `${icon(S.quickBusy ? 'refresh' : 'plus', 14)}<span>${S.quickBusy ? '添加中…' : '添加'}</span>`;
+    }
+    root.querySelectorAll('[data-action="new-task"]').forEach((btn) => {
+      btn.disabled = Boolean(S.readOnly);
     });
   }
 
@@ -1510,7 +1596,7 @@ export async function render(root, ctx) {
 
   function focusQuickInput() {
     const input = root.querySelector('#tl-quick-title');
-    if (!input) return;
+    if (!input || input.disabled) return;
     try { input.focus(); } catch (_) { /* ignore */ }
     const len = String(input.value || '').length;
     try { input.setSelectionRange(len, len); } catch (_) { /* ignore */ }
@@ -1521,6 +1607,7 @@ export async function render(root, ctx) {
     if (!target) return;
     const el = target.closest('[data-action]');
     if (!el || !root.contains(el)) return;
+    if (el.disabled) return;
     const action = el.dataset.action || '';
     if (action === 'new-task') {
       event.preventDefault();
@@ -1554,9 +1641,9 @@ export async function render(root, ctx) {
     } else if (action === 'refresh') {
       event.preventDefault();
       void handleRefresh();
-    } else if (action === 'seed-legacy') {
+    } else if (action === 'open-legacy') {
       event.preventDefault();
-      void handleSeed();
+      void openLegacyModal();
     } else if (action === 'set-view') {
       setView(el.dataset.view || '');
     } else if (action === 'set-status') {
@@ -1674,6 +1761,7 @@ export async function render(root, ctx) {
         assignee: ui.assignee,
       });
     } else if (key === '/') {
+      if (S.readOnly) return;
       event.preventDefault();
       focusQuickInput();
     } else if (key === '1' || key === '2' || key === '3') {
@@ -1695,16 +1783,12 @@ export async function render(root, ctx) {
 
   /* ---------------- Quick add (smart parse + optimistic insert) ---------------- */
 
-  function setQuickBusy(busy) {
-    const btn = root.querySelector('.tl-quick-btn');
-    if (!btn) return;
-    btn.disabled = busy;
-    btn.classList.toggle('is-loading', busy);
-    btn.innerHTML = `${icon(busy ? 'refresh' : 'plus', 14)}<span>${busy ? '添加中…' : '添加'}</span>`;
-  }
-
   async function handleQuickAdd() {
     if (S.quickBusy) return;
+    if (S.readOnly) {
+      toast(readOnlyReason() || '当前为只读视图，不能新增任务', 'warning');
+      return;
+    }
     const input = root.querySelector('#tl-quick-title');
     const granSel = root.querySelector('#tl-quick-granularity');
     const raw = String(input?.value || '').trim();
@@ -1722,16 +1806,17 @@ export async function render(root, ctx) {
     }
     const granularity = parsed.granularity
       || (GRAN_MAP[granSel?.value] ? granSel.value : ui.quickGran);
+    const assigneeIds = parsed.assignees.filter((id) => S.members.some((member) => String(member.id) === String(id)));
     const payload = {
       title: parsed.title,
       granularity,
-      status: 'todo',
-      assignees: parsed.assignees,
-      vehicle: parsed.vehicle,
-      module: parsed.module,
-      category: parsed.category,
+      assigneeIds,
+      ownerId: assigneeIds[0] || '',
+      vehicleId: parsed.vehicle || '',
+      moduleId: parsed.module || '',
+      category: parsed.category || '机械',
       priority: parsed.priority || '中',
-      due: parsed.due || '',
+      dueDate: parsed.due || '',
       tags: [],
       description: '',
     };
@@ -1740,13 +1825,13 @@ export async function render(root, ctx) {
     const optimistic = {
       ...payload,
       id: tempId,
+      status: '待开始',
+      progress: 0,
       createdAt: now,
       updatedAt: now,
-      completedAt: '',
-      completedBy: '',
     };
     S.quickBusy = true;
-    setQuickBusy(true);
+    syncToolbar();
     const draft = raw;
     if (input) {
       input.value = '';
@@ -1757,50 +1842,71 @@ export async function render(root, ctx) {
     refreshBlocksAndMeta(blockKeysForTask(optimistic));
     S.internalWrite += 1;
     try {
-      const created = await createTask(payload);
-      const idx = S.tasks.findIndex((item) => String(item.id) === tempId);
-      const merged = {
-        ...optimistic,
-        ...(created && typeof created === 'object' ? created : {}),
-      };
-      if (idx >= 0) S.tasks[idx] = merged;
-      else if (!S.tasks.some((item) => String(item.id) === String(merged.id))) S.tasks.push(merged);
+      const createdId = await createLinkedTask({
+        title: payload.title,
+        granularity: payload.granularity,
+        assigneeIds: payload.assigneeIds,
+        ownerId: payload.ownerId,
+        vehicleId: payload.vehicleId,
+        category: payload.category,
+        priority: payload.priority,
+        dueDate: payload.dueDate,
+        tags: payload.tags,
+        description: payload.description,
+      });
+      if (!S.disposed && payload.moduleId) {
+        const created = normalizeList(ctx?.state?.data?.tasks || []).find((item) => String(item.id) === String(createdId));
+        if (created) await saveRecord('tasks', createdId, { ...created, moduleId: payload.moduleId });
+      }
+      if (S.disposed) return;
+      syncFromState();
+      const created = S.tasks.find((item) => String(item.id) === String(createdId));
+      const merged = created || { ...optimistic, id: String(createdId) };
+      S.tasks = S.tasks.filter((item) => String(item.id) !== tempId);
       refreshBlocksAndMeta(affectedKeysForEdit(optimistic, merged));
       const shortTitle = truncate(parsed.title, 18);
       const extras = [];
-      if (parsed.assignees.length) {
-        const names = parsed.assignees
+      if (assigneeIds.length) {
+        const names = assigneeIds
           .map((id) => S.members.find((member) => String(member.id) === String(id))?.name || id)
           .join('、');
         extras.push(`@${names}`);
       }
       toast(`已添加任务「${shortTitle}」${extras.length ? `（${extras.join(' ')}）` : ''}`, 'success');
     } catch (error) {
-      const idx = S.tasks.findIndex((item) => String(item.id) === tempId);
-      if (idx >= 0) S.tasks.splice(idx, 1);
-      refreshBlocksAndMeta(blockKeysForTask(optimistic));
-      if (input && !input.value) input.value = draft;
+      if (S.disposed) return;
+      syncFromState();
+      if (input && !input.value) {
+        input.value = draft;
+        updateQuickPreview(draft);
+      }
+      paint({ preserveContentFocus: true });
       toast(`创建任务失败：${errorMessage(error, '未知错误')}`, 'error');
     } finally {
       S.internalWrite = Math.max(0, S.internalWrite - 1);
       S.quickBusy = false;
       if (!S.disposed) {
-        setQuickBusy(false);
+        syncToolbar();
         const activeInput = root.querySelector('#tl-quick-title');
-        if (activeInput && document.activeElement !== activeInput && !hasOverlay()) activeInput.focus();
+        if (activeInput && !activeInput.disabled && document.activeElement !== activeInput && !hasOverlay()) activeInput.focus();
         flushDeferredSync();
       }
     }
   }
 
-  /* ---------------- Toggle / delete / seed / refresh (optimistic + rollback) ---------------- */
+  /* ---------------- Toggle / delete / refresh (optimistic + rollback) ---------------- */
 
   async function handleToggle(taskId) {
     if (!taskId || S.busy.has(taskId)) return;
+    if (S.readOnly) {
+      toast(readOnlyReason() || '当前为只读视图，不能修改任务', 'warning');
+      return;
+    }
     const idx = S.tasks.findIndex((item) => String(item.id) === String(taskId));
     if (idx < 0) {
       toast('任务不存在或已被删除', 'warning');
-      await syncFromVault({ silent: true, toastOnError: true });
+      syncFromState();
+      paint({ preserveContentFocus: true });
       return;
     }
     const prev = S.tasks[idx];
@@ -1814,16 +1920,18 @@ export async function render(root, ctx) {
     S.tasks[idx] = next;
     refreshBlocksAndMeta(keys);
     try {
-      const updated = await toggleTask(taskId, currentUserName(ctx));
-      const curIdx = S.tasks.findIndex((item) => String(item.id) === String(taskId));
-      if (curIdx >= 0 && updated && typeof updated === 'object') {
-        S.tasks[curIdx] = { ...S.tasks[curIdx], ...updated };
-      }
+      await saveRecord('tasks', taskId, next);
+      if (S.disposed) return;
+      syncFromState();
+      const cur = S.tasks.find((item) => String(item.id) === String(taskId)) || next;
+      refreshBlocksAndMeta(affectedKeysForEdit(prev, cur));
       const shortTitle = truncate(prev.title || '未命名任务', 18);
       toast(wasDone ? `已恢复为未完成：「${shortTitle}」` : `已完成：「${shortTitle}」`, 'success');
     } catch (error) {
+      if (S.disposed) return;
       const curIdx = S.tasks.findIndex((item) => String(item.id) === String(taskId));
       if (curIdx >= 0) S.tasks[curIdx] = prev;
+      else S.tasks.push(prev);
       refreshBlocksAndMeta(keys);
       toast(`更新任务状态失败：${errorMessage(error, '未知错误')}`, 'error');
     } finally {
@@ -1835,21 +1943,30 @@ export async function render(root, ctx) {
 
   async function handleDelete(taskId) {
     if (!taskId || S.deleting.has(taskId)) return;
+    if (S.readOnly) {
+      toast(readOnlyReason() || '当前为只读视图，不能删除任务', 'warning');
+      return;
+    }
     const found = S.tasks.find((item) => String(item.id) === String(taskId));
     const shortTitle = truncate(found?.title || '未命名任务', 24);
     const ok = await confirmDialog({
       title: `删除任务「${shortTitle}」？`,
-      message: '删除后，对应的 Markdown 任务文件会从 Vault 中移除，该任务也会从负责人与车辆统计中消失。此操作无法撤销。',
+      message: '删除后，该任务会从本地 SQLite 数据源中移除，并同步从负责人 / 车辆统计、进度跟踪与对外大屏中消失。此操作无法撤销。',
       confirmText: '删除任务',
       cancelText: '取消',
       iconName: 'trash',
       danger: true,
     });
     if (!ok || S.disposed) return;
+    if (S.readOnly) {
+      toast(readOnlyReason() || '当前为只读视图，不能删除任务', 'warning');
+      return;
+    }
     const idx = S.tasks.findIndex((item) => String(item.id) === String(taskId));
     if (idx < 0) {
       toast('任务不存在或已被删除', 'warning');
-      await syncFromVault({ silent: true, toastOnError: true });
+      syncFromState();
+      paint({ preserveContentFocus: true });
       return;
     }
     const prev = S.tasks[idx];
@@ -1859,10 +1976,15 @@ export async function render(root, ctx) {
     S.tasks.splice(idx, 1);
     refreshBlocksAndMeta(keys);
     try {
-      const deleted = await deleteTask(taskId);
-      if (deleted === false) toast('任务不存在或已被删除', 'warning');
-      else toast(`已删除任务「${shortTitle}」`, 'success');
+      await deleteRecord('tasks', taskId);
+      if (S.disposed) return;
+      syncFromState();
+      const list = filteredTasks();
+      if (!list.length || !S.tasks.length) paintContent();
+      else refreshBlocksAndMeta(keys);
+      toast(`已删除任务「${shortTitle}」`, 'success');
     } catch (error) {
+      if (S.disposed) return;
       if (!S.tasks.some((item) => String(item.id) === String(taskId))) {
         S.tasks.splice(Math.min(idx, S.tasks.length), 0, prev);
       }
@@ -1875,85 +1997,283 @@ export async function render(root, ctx) {
     }
   }
 
-  async function handleSeed() {
-    if (S.seeding) return;
-    S.seeding = true;
-    syncToolbar();
-    S.internalWrite += 1;
-    try {
-      const rawData = ctx?.state?.rawData || ctx?.state?.data || {};
-      const result = await seedFromLegacy(rawData);
-      // vault.js 返回 { created, skipped }（路径数组）；同时兼容数字计数的实现
-      const createdList = Array.isArray(result?.created) ? result.created.map(String) : null;
-      const skippedList = Array.isArray(result?.skipped) ? result.skipped.map(String) : null;
-      const createdTotal = createdList ? createdList.length : (Number(result?.created) || 0);
-      const skippedCount = skippedList ? skippedList.length : (Number(result?.skipped) || 0);
-      const createdTasks = createdList
-        ? createdList.filter((item) => /^tasks\//.test(item)).length
-        : createdTotal;
-      if (createdTasks > 0) {
-        const extras = Math.max(0, createdTotal - createdTasks);
-        const extraText = extras > 0 ? `，并初始化 ${extras} 个成员 / 车辆 / 归档文件` : '';
-        const skipText = skippedCount > 0 ? `（跳过 ${skippedCount} 个已存在文件）` : '';
-        toast(`已从现有平台数据生成 ${createdTasks} 个初始任务${extraText}${skipText}`, 'success');
-      } else if (createdTotal > 0) {
-        const skipText = skippedCount > 0 ? `，跳过 ${skippedCount} 个已存在文件` : '';
-        toast(`已从现有平台数据初始化 ${createdTotal} 个 Vault 文件${skipText}`, 'success');
-      } else if (skippedCount > 0) {
-        toast(`Vault 中已有对应文件（跳过 ${skippedCount} 个），没有新任务可生成`, 'info');
-      } else {
-        toast('现有平台数据里没有可生成的任务', 'info');
-      }
-      S.seeding = false;
-      await syncFromVault({ silent: true, toastOnError: true });
-    } catch (error) {
-      toast(`生成初始任务失败：${errorMessage(error, '未知错误')}`, 'error');
-    } finally {
-      S.internalWrite = Math.max(0, S.internalWrite - 1);
-      if (S.seeding) {
-        S.seeding = false;
-        if (!S.disposed) syncToolbar();
-      }
-      flushDeferredSync();
-    }
-  }
-
   async function handleRefresh() {
     if (S.refreshing) return;
     S.refreshing = true;
     syncToolbar();
     try {
-      await refreshVault();
-    } catch (error) {
+      if (typeof ctx?.refresh === 'function') await ctx.refresh('manual');
+      if (S.disposed) return;
+      syncFromState();
+      sanitizeUI(S.members);
       S.refreshing = false;
-      if (!S.disposed) syncToolbar();
-      toast(`刷新失败：${errorMessage(error, 'Vault 读取失败')}`, 'error');
+      syncToolbar();
+      paint({ preserveContentFocus: true });
+      void scanLegacyVault();
+      if (!S.loadError) toast('已刷新任务列表', 'success');
+    } catch (error) {
+      if (S.disposed) return;
+      S.refreshing = false;
+      syncToolbar();
+      toast(`刷新失败：${errorMessage(error, '读取任务失败')}`, 'error');
+    }
+  }
+
+  /* ---------------- Legacy Vault tasks: migration / backup ---------------- */
+
+  function buildLegacyBackup(legacy) {
+    const header = [
+      '# RoboMonitor 旧本地任务备份',
+      '',
+      `- 导出时间：${new Date().toISOString()}`,
+      `- 任务数量：${legacy.length}`,
+      '',
+      '---',
+      '',
+    ].join('\n');
+    const parts = legacy.map((item, index) => {
+      const title = String(item.data?.title || '未命名任务');
+      return `<!-- ${index + 1}/${legacy.length} · ${item.path} · ${title} -->\n${item.content || ''}`;
+    });
+    return `${header}${parts.join('\n\n---\n\n')}\n`;
+  }
+
+  function downloadLegacyBackup() {
+    if (!S.legacy.length) {
+      toast('没有可备份的旧本地任务', 'info');
       return;
     }
-    await syncFromVault({ silent: true, toastOnError: true });
-    S.refreshing = false;
-    if (S.disposed) return;
-    syncToolbar();
-    if (!S.loadError) toast('已刷新任务列表', 'success');
+    const stamp = todayISO().replaceAll('-', '');
+    const ok = downloadText(`rm-legacy-tasks-${stamp}.md`, buildLegacyBackup(S.legacy));
+    if (ok) toast(`已下载 ${S.legacy.length} 项旧任务的 Markdown 备份`, 'success');
+    else toast('下载失败：当前浏览器不支持文件下载', 'error');
+  }
+
+  function legacyOwnerKey(ids, sqliteMembers, sqliteNameById) {
+    return [...new Set((Array.isArray(ids) ? ids : []).map((rawId) => {
+      const id = String(rawId ?? '').trim();
+      if (!id) return '';
+      return sqliteNameById.get(id) || id.toLowerCase();
+    }).filter(Boolean))].sort().join('|');
+  }
+
+  function dedupKey(title, ownerKey) {
+    return `${String(title || '未命名任务').trim().toLowerCase()}::${ownerKey}`;
+  }
+
+  async function migrateLegacyTasks(legacy, remove) {
+    let vaultMembers = [];
+    try {
+      await initVault();
+      vaultMembers = normalizeList(listVaultMembers());
+    } catch (_) {
+      vaultMembers = [];
+    }
+    syncFromState();
+    const sqliteMembers = S.members.map((member) => ({
+      id: String(member.id),
+      name: String(member.name || '').trim(),
+    }));
+    const sqliteNameById = new Map();
+    for (const member of S.members) {
+      const id = String(member.id);
+      sqliteNameById.set(id, String(member.name || '').trim().toLowerCase() || id.toLowerCase());
+    }
+    const vaultNameById = new Map();
+    for (const member of vaultMembers) {
+      vaultNameById.set(String(member.id), String(member.name || '').trim());
+    }
+    const resolveAssignees = (ids) => {
+      const out = [];
+      for (const rawId of Array.isArray(ids) ? ids : []) {
+        const id = String(rawId ?? '').trim();
+        if (!id) continue;
+        let matched = sqliteMembers.find((member) => member.id === id);
+        if (!matched) {
+          const legacyName = vaultNameById.get(id) || id;
+          matched = sqliteMembers.find((member) => member.name === legacyName);
+        }
+        out.push(matched ? matched.id : id);
+      }
+      return [...new Set(out)];
+    };
+    const resolveVehicleId = (raw) => {
+      const key = String(raw ?? '').trim();
+      if (!key) return '';
+      const vehicle = S.vehicles.find((item) => String(item.id) === key
+        || String(item.name ?? '') === key
+        || String(item.code ?? '') === key);
+      return vehicle ? String(vehicle.id) : key;
+    };
+    const resolveModuleId = (vehicleId, raw) => {
+      const key = String(raw ?? '').trim();
+      if (!key) return '';
+      const vehicle = S.vehicles.find((item) => String(item.id) === vehicleId);
+      const modules = Array.isArray(vehicle?.modules) ? vehicle.modules : [];
+      const mod = modules.find((item) => item && (String(item.id) === key || String(item.name ?? '') === key));
+      return mod ? String(mod.id) : key;
+    };
+
+    const existingKeys = new Set(S.tasks.map((task) => dedupKey(task.title, legacyOwnerKey(taskAssigneeIds(task), sqliteMembers, sqliteNameById))));
+    let migrated = 0;
+    let skipped = 0;
+    const migratedPaths = [];
+
+    for (const item of legacy) {
+      const data = item.data || {};
+      const title = String(data.title || '未命名任务').trim() || '未命名任务';
+      const assigneeIds = resolveAssignees(data.assignees);
+      const key = dedupKey(title, legacyOwnerKey(assigneeIds, sqliteMembers, sqliteNameById));
+      if (existingKeys.has(key)) {
+        skipped += 1;
+        continue;
+      }
+      existingKeys.add(key);
+      const vehicleId = resolveVehicleId(data.vehicle);
+      const moduleId = resolveModuleId(vehicleId, data.module);
+      const dueRaw = String(data.due || '').trim();
+      const record = {
+        title,
+        category: String(data.category || '').trim() || '机械',
+        vehicleId,
+        moduleId,
+        ownerId: assigneeIds[0] || '',
+        assigneeIds,
+        priority: PRIORITIES.includes(data.priority) ? data.priority : '中',
+        dueDate: /^\d{4}-\d{2}-\d{2}$/.test(dueRaw) ? dueRaw : '',
+        tags: Array.isArray(data.tags) ? data.tags : [],
+        description: String(data.description || ''),
+        status: data.status === 'done' ? '已完成' : '待开始',
+        progress: data.status === 'done' ? 100 : 0,
+        source: 'vault',
+        sourceId: String(data.id || item.id || item.path),
+      };
+      if (GRAN_MAP[data.granularity]) record.granularity = data.granularity;
+      const id = uid('tsk');
+      await saveRecord('tasks', id, record);
+      migrated += 1;
+      migratedPaths.push(item.path);
+    }
+
+    let removed = 0;
+    if (remove && migratedPaths.length) {
+      for (const path of migratedPaths) {
+        try {
+          if (await deleteFile(path)) removed += 1;
+        } catch (_) { /* 单个旧文件移除失败不阻塞迁移结果 */ }
+      }
+    }
+    return { migrated, skipped, removed };
+  }
+
+  function openLegacyModal() {
+    if (S.modalOpen) return;
+    if (!S.legacy.length) {
+      toast('未发现旧本地任务文件', 'info');
+      return;
+    }
+    const legacy = [...S.legacy];
+    const preview = legacy.slice(0, 8).map((item) => {
+      const status = item.data?.status === 'done' ? '已完成' : '未完成';
+      return `<li class="tl-legacy-item"><span class="tl-legacy-title" title="${escapeHTML(item.path)}">${escapeHTML(String(item.data?.title || '未命名任务'))}</span><span class="tl-legacy-meta">${escapeHTML(status)} · ${escapeHTML(item.path)}</span></li>`;
+    }).join('');
+    const more = legacy.length > 8 ? `<div class="tl-legacy-more">另有 ${legacy.length - 8} 个旧任务文件…</div>` : '';
+    const body = `<div class="tl-legacy-modal">
+      <div class="tl-legacy-summary">检测到浏览器 Vault 中仍有 <b>${legacy.length}</b> 个旧本地任务文件。任务现在统一保存在 SQLite；迁入时会按「标题 + 负责人」去重跳过，且不会静默删除旧 Vault 文件。</div>
+      <ul class="tl-legacy-list">${preview}</ul>${more}
+      <label class="tl-legacy-option"><input type="checkbox" id="tl-legacy-remove"><span>迁入成功后从 Vault 移除已迁入的旧任务文件（仅移除本次成功迁入项，重复跳过项保留；建议先下载 Markdown 备份）</span></label>
+      ${S.readOnly ? `<div class="tl-legacy-warn">${icon('alert', 14)}<span>${escapeHTML(readOnlyReason() || '当前为只读视图')}，暂时只能下载备份；迁入需先切回当前赛季或使用可写账号。</span></div>` : ''}
+    </div>`;
+    const footer = `<button type="button" class="btn subtle foot-left" data-legacy-action="backup">${icon('download', 14)}<span>下载 Markdown 备份</span></button><button type="button" class="btn subtle" data-modal-close>关闭</button><button type="button" class="btn primary" data-legacy-action="migrate"${S.readOnly ? ' disabled' : ''}>${icon('upload', 14)}<span>一键迁入 SQLite</span></button>`;
+
+    openModal({
+      title: '迁入旧本地任务',
+      subtitle: `旧 Vault 文件 ${legacy.length} 个 · 按标题 + 负责人去重跳过`,
+      iconName: 'upload',
+      size: 'lg',
+      className: 'tl-legacy-modal-wrap',
+      body,
+      footer,
+      onClose() {
+        S.modalOpen = false;
+        flushDeferredSync();
+      },
+      onMount(el, close) {
+        const backupBtn = el.querySelector('[data-legacy-action="backup"]');
+        const migrateBtn = el.querySelector('[data-legacy-action="migrate"]');
+        backupBtn?.addEventListener('click', () => downloadLegacyBackup());
+        migrateBtn?.addEventListener('click', async () => {
+          if (S.migratingLegacy || S.readOnly) {
+            if (S.readOnly) toast(readOnlyReason() || '当前为只读视图，不能迁入任务', 'warning');
+            return;
+          }
+          const remove = Boolean(el.querySelector('#tl-legacy-remove')?.checked);
+          S.migratingLegacy = true;
+          S.internalWrite += 1;
+          if (migrateBtn) {
+            migrateBtn.disabled = true;
+            migrateBtn.classList.add('is-loading');
+            migrateBtn.innerHTML = `${icon('refresh', 14)}<span>正在迁入…</span>`;
+          }
+          if (backupBtn) backupBtn.disabled = true;
+          try {
+            const result = await migrateLegacyTasks(legacy, remove);
+            if (S.disposed) return;
+            syncFromState();
+            await scanLegacyVault();
+            if (S.disposed) return;
+            sanitizeUI(S.members);
+            paint({ preserveContentFocus: true });
+            try { close(); } catch (_) { /* 弹窗可能已关闭 */ }
+            const parts = [];
+            if (result.migrated > 0) parts.push(`已迁入 ${result.migrated} 项旧任务到 SQLite`);
+            if (result.skipped > 0) parts.push(`跳过 ${result.skipped} 项重复`);
+            if (result.removed > 0) parts.push(`移除 ${result.removed} 个旧 Vault 文件`);
+            const message = parts.length ? parts.join('，') : '没有可迁入的旧任务';
+            toast(message, result.migrated > 0 ? 'success' : 'info');
+          } catch (error) {
+            if (!S.disposed) {
+              toast(`迁入旧任务失败：${errorMessage(error, '未知错误')}`, 'error');
+              await scanLegacyVault();
+              if (!S.disposed) {
+                syncFromState();
+                paint({ preserveContentFocus: true });
+              }
+            }
+          } finally {
+            S.migratingLegacy = false;
+            S.internalWrite = Math.max(0, S.internalWrite - 1);
+            if (!S.disposed) {
+              if (migrateBtn?.isConnected) {
+                migrateBtn.disabled = Boolean(S.readOnly);
+                migrateBtn.classList.remove('is-loading');
+                migrateBtn.innerHTML = `${icon('upload', 14)}<span>一键迁入 SQLite</span>`;
+              }
+              if (backupBtn?.isConnected) backupBtn.disabled = false;
+              flushDeferredSync();
+            }
+          }
+        });
+      },
+    });
+    S.modalOpen = true;
   }
 
   /* ---------------- Create / edit modal (compact form + optimistic save) ---------------- */
 
   async function openTaskModal(taskId = '', defaults = {}) {
+    if (S.readOnly) {
+      toast(readOnlyReason() || '当前为只读视图，不能编辑任务', 'warning');
+      return;
+    }
     let existing = null;
     if (taskId) {
-      try {
-        existing = await getTask(taskId);
-      } catch (_) {
-        existing = null;
-      }
+      existing = S.tasks.find((item) => String(item.id) === String(taskId)) || null;
       if (S.disposed) return;
-      if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
-        existing = S.tasks.find((item) => item.id === taskId) || null;
-      }
       if (!existing) {
         toast('任务不存在或已被删除', 'warning');
-        await syncFromVault({ silent: true, toastOnError: true });
+        syncFromState();
+        paint({ preserveContentFocus: true });
         return;
       }
     }
@@ -1965,7 +2285,7 @@ export async function render(root, ctx) {
       ? granOf(existing)
       : (GRAN_MAP[defaults.granularity] ? defaults.granularity : 'week');
     const autoDue = dueDefaultFor(initialGran);
-    const rawDue = isEdit ? String(existing.due ?? '').trim() : '';
+    const rawDue = isEdit ? taskDue(existing) : '';
     const initialDue = isEdit
       ? (/^\d{4}-\d{2}-\d{2}/.test(rawDue) ? rawDue.slice(0, 10) : '')
       : (defaults.due !== undefined ? parseDateInput(defaults.due) : autoDue);
@@ -1974,11 +2294,11 @@ export async function render(root, ctx) {
       selected.add(String(defaults.assignee));
     }
     const matchedVehicle = isEdit ? findVehicleForTask(S, existing) : null;
-    const rawVehicle = isEdit ? String(existing.vehicle ?? '').trim() : '';
+    const rawVehicle = isEdit ? taskVehicleId(existing) : '';
     const legacyVehicle = !matchedVehicle && rawVehicle ? rawVehicle : '';
     const initialVehicleId = matchedVehicle ? String(matchedVehicle.id) : legacyVehicle;
     const matchedModule = matchedVehicle && isEdit ? findModuleForTask(matchedVehicle, existing) : null;
-    const rawModule = isEdit ? String(existing.module ?? '').trim() : '';
+    const rawModule = isEdit ? taskModuleId(existing) : '';
     const legacyModule = matchedVehicle && !matchedModule && rawModule ? rawModule : '';
     const initialModuleId = matchedModule ? String(matchedModule.id) : legacyModule;
     const init = {
@@ -2004,7 +2324,7 @@ export async function render(root, ctx) {
       openModal({
         title: isEdit ? '编辑任务' : '新建任务',
         subtitle: isEdit
-          ? `任务 ID：${taskKey} · 当前状态：${isDone(existing) ? '已完成' : '未完成'}`
+          ? `任务 ID：${taskKey} · 当前状态：${isDone(existing) ? '已完成' : (existing.status || '待开始')}`
           : '填写任务信息；标题必填，其余可稍后补充（Ctrl/⌘ + Enter 保存）',
         iconName: isEdit ? 'edit' : 'plus',
         size: 'lg',
@@ -2094,6 +2414,10 @@ export async function render(root, ctx) {
 
           async function submit() {
             if (saving) return;
+            if (S.readOnly) {
+              toast(readOnlyReason() || '当前为只读视图，不能保存任务', 'warning');
+              return;
+            }
             const title = String(titleInput?.value || '').trim();
             if (!title) {
               titleField?.classList.add('invalid');
@@ -2132,10 +2456,11 @@ export async function render(root, ctx) {
             const payload = {
               title,
               granularity: GRAN_MAP[granSel?.value] ? granSel.value : 'week',
-              due: dueValue,
-              assignees,
-              vehicle: vehicleOut,
-              module: moduleOut,
+              dueDate: dueValue,
+              assigneeIds: assignees,
+              ownerId: assignees[0] || '',
+              vehicleId: vehicleOut,
+              moduleId: moduleOut,
               category: categoryOut,
               priority: priorityOut,
               description: String(descInput?.value || ''),
@@ -2164,12 +2489,11 @@ export async function render(root, ctx) {
               optimisticTask = {
                 ...payload,
                 id: tempId,
-                status: 'todo',
+                status: '待开始',
+                progress: 0,
                 tags: [],
                 createdAt: now,
                 updatedAt: now,
-                completedAt: '',
-                completedBy: '',
               };
               S.tasks.push(optimisticTask);
               refreshBlocksAndMeta(blockKeysForTask(optimisticTask));
@@ -2177,39 +2501,41 @@ export async function render(root, ctx) {
             S.internalWrite += 1;
             try {
               if (isEdit) {
-                const updated = await updateTask(taskKey, payload);
+                await saveRecord('tasks', taskKey, optimisticTask);
+                if (S.disposed) return;
+                syncFromState();
                 const curIdx = S.tasks.findIndex((item) => String(item.id) === taskKey);
-                if (curIdx >= 0 && updated && typeof updated === 'object') {
-                  S.tasks[curIdx] = { ...S.tasks[curIdx], ...updated };
-                }
+                const curTask = curIdx >= 0 ? S.tasks[curIdx] : optimisticTask;
                 saving = false;
                 if (!modalGone && el.isConnected) {
                   try { close(); } catch (_) { /* 弹窗可能已被关闭 */ }
                 }
                 toast(`已保存任务「${truncate(title, 18)}」`, 'success');
-                const curTask = curIdx >= 0 ? S.tasks[curIdx] : optimisticTask;
                 refreshBlocksAndMeta(affectedKeysForEdit(previousTask || existing, curTask));
               } else {
-                const created = await createTask(payload);
-                const curIdx = S.tasks.findIndex((item) => String(item.id) === tempId);
-                let finalTask = optimisticTask;
-                if (curIdx >= 0 && created && typeof created === 'object') {
-                  S.tasks[curIdx] = { ...optimisticTask, ...created };
-                  finalTask = S.tasks[curIdx];
-                } else if (created && typeof created === 'object') {
-                  if (!S.tasks.some((item) => String(item.id) === String(created.id))) S.tasks.push(created);
-                  finalTask = created;
-                }
+                const newId = uid('tsk');
+                await saveRecord('tasks', newId, {
+                  ...payload,
+                  status: '待开始',
+                  progress: 0,
+                  tags: [],
+                });
+                if (S.disposed) return;
+                syncFromState();
+                const created = S.tasks.find((item) => String(item.id) === String(newId)) || { ...optimisticTask, id: newId };
+                S.tasks = S.tasks.filter((item) => String(item.id) !== tempId);
                 saving = false;
                 if (!modalGone && el.isConnected) {
                   try { close(); } catch (_) { /* 弹窗可能已被关闭 */ }
                 }
                 toast(`已创建任务「${truncate(title, 18)}」`, 'success');
-                refreshBlocksAndMeta(affectedKeysForEdit(optimisticTask, finalTask));
+                refreshBlocksAndMeta(affectedKeysForEdit(optimisticTask, created));
               }
             } catch (error) {
+              if (S.disposed) return;
               saving = false;
               setSaving(false);
+              syncFromState();
               if (isEdit) {
                 const curIdx = S.tasks.findIndex((item) => String(item.id) === taskKey);
                 if (previousTask) {
@@ -2222,7 +2548,7 @@ export async function render(root, ctx) {
               } else {
                 const curIdx = S.tasks.findIndex((item) => String(item.id) === tempId);
                 if (curIdx >= 0) S.tasks.splice(curIdx, 1);
-                refreshBlocksAndMeta(blockKeysForTask(optimisticTask));
+                paint({ preserveContentFocus: true });
               }
               toast(`${isEdit ? '保存' : '创建'}任务失败：${errorMessage(error, '未知错误')}`, 'error');
             } finally {
@@ -2239,15 +2565,23 @@ export async function render(root, ctx) {
     }
   }
 
-  /* ---------------- Cleanup ---------------- */
+  /* ---------------- Init & cleanup ---------------- */
+
+  syncFromState();
+  sanitizeUI(S.members);
+  root.innerHTML = shellHTML(S);
+  paint();
+  bindEvents();
+  subscribeData();
+  void scanLegacyVault();
+
+  return cleanup;
 
   function cleanup() {
     if (S.disposed) return;
     S.disposed = true;
     window.clearTimeout(S.searchTimer);
-    window.clearTimeout(S.changeTimer);
     S.searchTimer = 0;
-    S.changeTimer = 0;
     controller.abort();
     if (typeof S.unsubscribe === 'function') {
       try { S.unsubscribe(); } catch (_) { /* 忽略取消订阅异常 */ }

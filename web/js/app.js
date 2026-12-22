@@ -7,7 +7,7 @@ import {
 } from './store.js';
 import { openModal, toast } from './ui.js';
 import {
-  escapeHTML, fmtDate, fmtTime, relativeTime, safeUrl,
+  daysUntil, escapeHTML, fmtDate, fmtTime, relativeTime, safeUrl,
 } from './utils.js';
 import {
   bellBadge, disposeAllInOne, extraCommandItems, openAlertsPanel, openQuickActions, openReportModal,
@@ -109,6 +109,22 @@ function resolveTheme(pref) {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+function competitionCountdown(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const days = daysUntil(raw);
+  if (days === null) return null;
+  if (days > 0) {
+    return {
+      text: `距比赛 ${days} 天`,
+      days,
+      tone: days <= 3 ? 'danger' : days <= 7 ? 'warning' : '',
+    };
+  }
+  if (days === 0) return { text: '今日开赛', days: 0, tone: 'danger' };
+  return { text: `已过 ${Math.abs(days)} 天`, days, tone: '' };
+}
+
 function applyTheme(pref = state.localSettings?.theme || 'system') {
   const resolved = resolveTheme(pref);
   document.documentElement.dataset.theme = resolved;
@@ -187,7 +203,7 @@ function shellHTML() {
         <header class="topbar">
           <button class="icon-btn topbar-menu" id="menu-btn" type="button" aria-label="打开导航">${icon('menu', 19)}</button>
           <div class="topbar-context" id="topbar-context">
-            <span class="season-dot"></span><strong id="season-label">2027 赛季</strong><span class="ctx-sep">·</span><span class="ctx-muted" id="ctx-label">冬季研发期</span>
+            <span class="season-dot"></span><strong id="season-label">2027 赛季</strong><span class="ctx-sep">·</span><span class="ctx-muted" id="ctx-label">冬季研发期</span><span class="ctx-sep" id="ctx-countdown-sep" hidden>·</span><span class="ctx-countdown" id="ctx-countdown" hidden></span>
           </div>
           <div class="topbar-spacer"></div>
           <button class="search-trigger" id="search-trigger" type="button" aria-label="打开全局搜索">
@@ -213,6 +229,29 @@ function updateChrome() {
   if (brandSub) brandSub.textContent = state.viewSeasonName || state.summary?.team?.season || 'LOCAL FIRST';
   const ctxLabel = document.getElementById('ctx-label');
   if (ctxLabel) ctxLabel.textContent = `${fmtDate(new Date(), { year: true })} · ${state.summary?.team?.teamName || '战队战情'}${state.viewingArchive ? ' · 归档只读' : ''}`;
+  const countdownEl = document.getElementById('ctx-countdown');
+  const countdownSep = document.getElementById('ctx-countdown-sep');
+  if (countdownEl) {
+    const teamSetting = (state.data?.settings || state.rawData?.settings || []).find((item) => item?.id === 'team') || {};
+    const targetDate = state.summary?.team?.competitionDate
+      || state.seasons.find((item) => item.id === state.activeSeasonId)?.endDate
+      || teamSetting.competitionDate
+      || '';
+    const cd = competitionCountdown(targetDate);
+    if (cd) {
+      countdownEl.hidden = false;
+      countdownEl.className = `ctx-countdown${cd.tone ? ` tone-${cd.tone}` : ''}`;
+      countdownEl.textContent = cd.text;
+      countdownEl.title = `比赛日：${fmtDate(targetDate, { year: true })}（${cd.text}）`;
+      if (countdownSep) countdownSep.hidden = false;
+    } else {
+      countdownEl.hidden = true;
+      countdownEl.className = 'ctx-countdown';
+      countdownEl.textContent = '';
+      countdownEl.title = '';
+      if (countdownSep) countdownSep.hidden = true;
+    }
+  }
   document.documentElement.dataset.archive = state.viewingArchive ? '1' : '';
   for (const name of Object.keys(ROUTES)) {
     const el = document.querySelector(`.nav-item[data-route="${name}"]`);
@@ -1141,13 +1180,26 @@ async function boot() {
     bindShell();
     await renderRoute();
     window.addEventListener('hashchange', () => renderRoute());
-    window.addEventListener('rm:data', () => {
+    window.addEventListener('rm:data', (event) => {
       applyTheme(sessionThemeOverride || state.localSettings?.theme || 'system');
       updateChrome();
-      /* 大屏 / 任务 / 文档由浏览器 Markdown Vault 独立管理数据并监听 Vault 变更，
-         后台数据刷新（打印机 MQTT 进度、定时拉取等）不应重建页面，避免文档被重置到最近编辑的文档 */
       const name = parseHash().name;
-      if (name === 'docs' || name === 'tasks' || name === 'display') return;
+      const reason = String(event?.detail?.reason || '');
+      /* 文档归档不因全局数据刷新重建，保护编辑器光标与当前文档；大屏自行定时拉取 /api/display */
+      if (name === 'docs' || name === 'display') return;
+      /* 任务页已监听 store onData 做局部更新并保留搜索框焦点与筛选状态；
+         弹窗打开的写入以及自身 save/delete 由页面自行对账，外部变更时在非编辑状态做原子刷新 */
+      if (name === 'tasks') {
+        if (document.querySelector('.modal-backdrop, .cmd-backdrop')) return;
+        if (reason === 'save' || reason === 'delete' || reason === 'commission') return;
+        if (isEditingInView()) {
+          pendingDataRender = true;
+          return;
+        }
+        pendingDataRender = false;
+        renderRoute({ preserveScroll: true });
+        return;
+      }
       /* 若用户正在页面内输入框编辑，暂缓重建并在失焦后补刷，避免丢焦点或光标跳动 */
       if (isEditingInView()) {
         pendingDataRender = true;
@@ -1161,7 +1213,11 @@ async function boot() {
       window.setTimeout(() => {
         if (!pendingDataRender || isEditingInView()) return;
         const name = parseHash().name;
-        if (name === 'docs' || name === 'tasks' || name === 'display') {
+        if (name === 'docs' || name === 'display') {
+          pendingDataRender = false;
+          return;
+        }
+        if (name === 'tasks' && document.querySelector('.modal-backdrop, .cmd-backdrop')) {
           pendingDataRender = false;
           return;
         }

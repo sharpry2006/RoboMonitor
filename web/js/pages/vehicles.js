@@ -2,7 +2,7 @@ import { barsLegendHTML, barsSVG, bindChartInteractions, radarSVG } from '../cha
 import { icon } from '../icons.js';
 import { launchShortcut } from '../launch.js';
 import { openRecordForm } from '../forms.js';
-import { deleteRecord, saveRecord } from '../store.js';
+import { createReimbursementFromParts, deleteRecord, saveRecord } from '../store.js';
 import { drawCadModel, parseCadFile, cadSummary, CAD_ACCEPT } from '../cad-viewer.js';
 import {
   CNC_QUOTE_SITES, SERVICE_STATUS_META, VEHICLE_ICON_OPTIONS, VEHICLE_SERVICE_STATUSES,
@@ -329,29 +329,32 @@ function detailHTML(vehicle, ctx) {
 }
 
 function financeHTML(vehicle, ctx, parts) {
-  const fin = vehicleFinance(vehicle, ctx.data.transactions || []);
+  const fin = vehicleFinance(vehicle, ctx.data.transactions || [], ctx.data.reimbursements || []);
   const taskStat = vehicleTaskStats(vehicle, ctx.data.tasks || []);
   const commissioned = vehicle.commissioned === true || vehicle.overall >= 100;
   const serviceStatus = commissioned ? (VEHICLE_SERVICE_STATUSES.includes(vehicle.serviceStatus) ? vehicle.serviceStatus : '待命中') : '';
   const budgetText = fin.budget > 0 ? fmtMoney(fin.budget, { decimals: true }) : '未设预算';
-  const remainTone = fin.remaining < 0 ? 'danger' : fin.usageRate >= 85 ? 'warning' : 'success';
+  const remainTone = fin.remaining < 0 ? 'danger' : (fin.budget > 0 && fin.remaining === 0 ? 'warning' : 'success');
+  const estimatedTone = fin.estimatedRemaining < 0 ? 'danger' : fin.usageRate >= 85 ? 'warning' : 'success';
   return `
   <section class="card pad veh-finance-card">
     <div class="card-head">
-      <div><div class="card-title">${icon('wallet', 16)}本车预算与进度</div><div class="card-sub">车辆预算 · 已花费流水 · 采购预估 · 任务完成度一屏直达</div></div>
+      <div><div class="card-title">${icon('wallet', 16)}本车预算与进度</div><div class="card-sub">车辆预算 · 已花支出 · 在途报销 · 预算剩余 · 未关联采购预估 · 预计结余一屏直达</div></div>
       ${commissioned
     ? `<span class="badge success">${icon('shield', 11)}在编 · ${escapeHTML(serviceStatus)}</span>`
     : `<span class="badge accent">${icon('target', 11)}距在编还差 ${Math.max(0, 100 - num(vehicle.overall))}%</span>`}
     </div>
     <div class="veh-fin-grid">
       <div class="veh-fin-cell"><span>车辆预算</span><b>${escapeHTML(budgetText)}</b></div>
-      <div class="veh-fin-cell"><span>已花费流水</span><b>${escapeHTML(fmtMoney(fin.spent, { decimals: true }))}</b></div>
-      <div class="veh-fin-cell"><span>采购预估</span><b>${escapeHTML(fmtMoney(parts.total, { decimals: true }))}</b></div>
-      <div class="veh-fin-cell is-${remainTone}"><span>预计结余</span><b>${escapeHTML(fmtMoney(fin.remaining, { decimals: true }))}</b></div>
+      <div class="veh-fin-cell" title="关联本车的支出流水合计"><span>已花支出</span><b>${escapeHTML(fmtMoney(fin.spent, { decimals: true }))}</b></div>
+      <div class="veh-fin-cell${fin.pending > 0 ? ' is-warning' : ''}" title="关联本车且待审核 / 审核中 / 已批准的报销单金额"><span>在途报销</span><b>${escapeHTML(fmtMoney(fin.pending, { decimals: true }))}</b></div>
+      <div class="veh-fin-cell is-${remainTone}" title="预算 −（已花支出 + 在途报销）"><span>预算剩余</span><b>${escapeHTML(fmtMoney(fin.remaining, { decimals: true }))}</b></div>
+      <div class="veh-fin-cell" title="仅统计未采购且未关联报销或流水的零件预估"><span>采购预估</span><b>${escapeHTML(fmtMoney(fin.partsTotal, { decimals: true }))}</b></div>
+      <div class="veh-fin-cell is-${estimatedTone}" title="预算剩余扣除未关联采购预估后的预计结余"><span>预计结余</span><b>${escapeHTML(fmtMoney(fin.estimatedRemaining, { decimals: true }))}</b></div>
     </div>
     <div class="veh-fin-bar">
-      ${progressHTML(clamp(fin.usageRate, 0, 100), { tone: remainTone, size: 'thick', label: '车辆预算使用率' })}
-      <div class="veh-fin-bar-meta"><span>已占用 ${fmtMoney(fin.committed, { decimals: true })}</span><span class="num">${fin.budget > 0 ? `${fin.usageRate}%` : '未设预算'}</span></div>
+      ${progressHTML(clamp(fin.usageRate, 0, 100), { tone: estimatedTone, size: 'thick', label: '车辆预算使用率' })}
+      <div class="veh-fin-bar-meta"><span>已占用 ${fmtMoney(fin.used, { decimals: true })}（已花 + 在途）· 含未关联采购预估 ${fmtMoney(fin.partsTotal, { decimals: true })}</span><span class="num">${fin.budget > 0 ? `${fin.usageRate}%` : '未设预算'}</span></div>
     </div>
     <div class="veh-fin-tasks">
       <span>${icon('kanban', 13)}关联任务 <b>${taskStat.done}/${taskStat.total}</b> 已完成 · ${taskStat.completionRate}%</span>
@@ -359,6 +362,60 @@ function financeHTML(vehicle, ctx, parts) {
       ${commissioned ? `<span class="dim">在编于 ${escapeHTML(fmtDate(vehicle.commissionedAt || ''))}</span>` : `<span class="dim">进度达 100% 自动转为正式在编</span>`}
     </div>
   </section>`;
+}
+
+function partLinked(part) {
+  if (!part || typeof part !== 'object') return false;
+  return part.purchased === true
+    || String(part.reimbId ?? '').trim() !== ''
+    || String(part.txnId ?? '').trim() !== '';
+}
+
+function partStatusBadgeHTML(part) {
+  if (!part || typeof part !== 'object') return '';
+  const txnId = String(part.txnId ?? '').trim();
+  const reimbId = String(part.reimbId ?? '').trim();
+  if (txnId) {
+    return `<span class="veh-part-status is-txn" title="已关联采购流水 ${escapeHTML(txnId)}">${icon('checkCircle', 10)}已入账</span>`;
+  }
+  if (reimbId) {
+    return `<span class="veh-part-status is-reimb" title="已关联报销单 ${escapeHTML(reimbId)}">${icon('receipt', 10)}已发起报销</span>`;
+  }
+  if (part.purchased === true) {
+    return `<span class="veh-part-status is-bought" title="已标记采购">${icon('check', 10)}已采购</span>`;
+  }
+  return '';
+}
+
+function guessBudgetId(budgets, parts, kind) {
+  const list = Array.isArray(budgets) ? budgets : [];
+  if (!list.length) return '';
+  const haystack = (Array.isArray(parts) ? parts : [])
+    .map((part) => `${part?.name || ''} ${part?.spec || ''} ${part?.note || ''}`)
+    .join(' ');
+  const find = (pattern) => list.find((budget) => pattern.test(String(budget?.name || '')));
+  if (/电机|电调|主控|电控|线束|电源|电池|舵机|驱动|编码器|传感器/.test(haystack)) {
+    const hit = find(/电控|电子|电气/);
+    if (hit) return String(hit.id ?? '');
+  }
+  if (/相机|视觉|算力|算法/.test(haystack)) {
+    const hit = find(/算法|算力|视觉/);
+    if (hit) return String(hit.id ?? '');
+  }
+  if (/3D\s*打印|打印|PLA|PETG|ABS|耗材|线材|喷嘴/.test(haystack)) {
+    const hit = find(/打印|耗材/);
+    if (hit) return String(hit.id ?? '');
+  }
+  if (kind === 'machined' || /CNC|钣金|加工|阳极|6061|7075|激光|线切割/.test(haystack)) {
+    const hit = find(/机械|加工|钣金/);
+    if (hit) return String(hit.id ?? '');
+  }
+  if (/轴承|螺丝|紧固|工具|垫片/.test(haystack)) {
+    const hit = find(/硬件|耗材|工具/);
+    if (hit) return String(hit.id ?? '');
+  }
+  const fallback = find(/机械|加工/) || list[0];
+  return String(fallback?.id ?? '');
 }
 
 function launchHTML(ctx) {
@@ -485,11 +542,14 @@ function matrixHTML(vehicles, ctx) {
 
 function partListHTML(kind, section, vehicle, manufacturers) {
   const meta = PART_META[kind];
+  const linkedCount = section.items.filter((part) => partLinked(part)).length;
+  const unlinkedCount = section.items.length - linkedCount;
   const rows = section.items.map((part) => {
     const sup = resolvePartSupplier(part, manufacturers);
     const link = part.link ? `<a class="veh-part-link" href="${escapeHTML(safeUrl(part.link))}" target="_blank" rel="noopener noreferrer" title="打开购买 / 报价链接" aria-label="打开购买 / 报价链接">${icon('external', 12)}</a>` : '';
+    const status = partStatusBadgeHTML(part);
     return `<tr data-part-row="${escapeHTML(part.id)}">
-      <td><div class="veh-part-main"><b>${escapeHTML(part.name || '未命名零件')}</b>${part.spec ? `<small>${escapeHTML(part.spec)}</small>` : ''}${part.note ? `<small class="veh-part-note">${escapeHTML(part.note)}</small>` : ''}</div></td>
+      <td><div class="veh-part-main"><b>${escapeHTML(part.name || '未命名零件')}</b>${part.spec ? `<small>${escapeHTML(part.spec)}</small>` : ''}${part.note ? `<small class="veh-part-note">${escapeHTML(part.note)}</small>` : ''}${status ? `<span class="veh-part-flags">${status}</span>` : ''}</div></td>
       <td class="num veh-part-qty">${escapeHTML(fmtNumber(part.qty))}</td>
       <td class="num">${escapeHTML(fmtMoney(part.unitPrice, { decimals: true }))}</td>
       <td class="num"><b>${escapeHTML(fmtMoney(part.subtotal, { decimals: true }))}</b></td>
@@ -506,10 +566,13 @@ function partListHTML(kind, section, vehicle, manufacturers) {
         <span class="veh-parts-glyph">${icon(meta.iconName, 16)}</span>
         <div>
           <div class="card-title">${meta.label}清单</div>
-          <div class="card-sub">${section.count} 项 · 共 ${fmtNumber(section.qty)} 件 · 小计 ${escapeHTML(fmtMoney(section.total, { decimals: true }))}</div>
+          <div class="card-sub">${section.count} 项 · 共 ${fmtNumber(section.qty)} 件 · 小计 ${escapeHTML(fmtMoney(section.total, { decimals: true }))}${linkedCount ? ` · ${linkedCount} 项已关联报销/流水` : ''}</div>
         </div>
       </div>
-      <button class="btn sm" type="button" data-part-add="${kind}">${icon('plus', 14)}添加${meta.label}</button>
+      <div class="veh-parts-actions">
+        <button class="btn subtle sm" type="button" data-parts-reimb="${kind}"${unlinkedCount > 0 ? '' : ' disabled'} title="${unlinkedCount > 0 ? `将 ${unlinkedCount} 项未关联${meta.label}发起报销` : '没有可发起报销的未关联零件'}">${icon('receipt', 14)}发起报销</button>
+        <button class="btn sm" type="button" data-part-add="${kind}">${icon('plus', 14)}添加${meta.label}</button>
+      </div>
     </header>
     <div class="table-wrap">
       <table class="table veh-parts-table">
@@ -1076,6 +1139,9 @@ function openPartModal(kind, vehicle, ctx, existing) {
           supplierName: custom ? customVal : '',
           link: linkVal,
           note: noteInc.value.trim(),
+          reimbId: existing?.reimbId || '',
+          txnId: existing?.txnId || '',
+          purchased: existing?.purchased === true,
         }, kind);
         const nextParts = existing
           ? parts.map((part) => (part.id === existing.id ? nextPart : part))
@@ -1114,6 +1180,85 @@ async function removePart(kind, vehicle, partId) {
   } catch (error) {
     toast(error?.message || '移除失败，请稍后再试', 'error');
   }
+}
+
+function openPartsReimbModal(kind, vehicle, ctx) {
+  const meta = PART_META[kind] || PART_META.standard;
+  const manufacturers = ctx.data.manufacturers || [];
+  const summary = partsSummary(vehicle, manufacturers);
+  const section = kind === 'machined' ? summary.machined : summary.standard;
+  const unlinked = section.items.filter((part) => !partLinked(part));
+  if (!unlinked.length) {
+    toast(`没有可发起报销的${meta.label}（可能已关联报销或采购流水）`, 'info');
+    return null;
+  }
+  const vehicleName = String(vehicle.name || '未命名车辆');
+  const budgets = [...(ctx.data.budgets || [])].sort(byOrderThenId);
+  const total = Math.round(unlinked.reduce((sum, part) => sum + num(part.subtotal), 0) * 100) / 100;
+  const defaultTitle = `零件报销 · ${vehicleName} · ${meta.label}`;
+  const defaultBudget = guessBudgetId(budgets, unlinked, kind);
+  const budgetOptions = [
+    '<option value="">未分类</option>',
+    ...budgets.map((budget) => `<option value="${escapeHTML(budget.id)}"${String(budget.id) === String(defaultBudget) ? ' selected' : ''}>${escapeHTML(budget.name || '未命名分类')}</option>`),
+  ].join('');
+  const names = unlinked.slice(0, 4).map((part) => escapeHTML(part.name || '未命名零件')).join('、');
+  const namesPreview = `${names}${unlinked.length > 4 ? ` 等 ${unlinked.length} 项` : ''}`;
+  const body = `<form id="veh-reimb-form" class="form-grid" novalidate>
+    <div class="field full"><label class="field-label" for="veh-reimb-title"><span>报销标题</span></label><input class="input" id="veh-reimb-title" type="text" maxlength="80" value="${escapeHTML(defaultTitle)}" autocomplete="off"><div class="field-error">请填写报销标题</div></div>
+    <div class="field"><label class="field-label" for="veh-reimb-budget"><span>预算分类</span></label><select class="select" id="veh-reimb-budget">${budgetOptions}</select></div>
+    <div class="field"><label class="field-label" for="veh-reimb-amount"><span>报销金额（元）</span></label><input class="input" id="veh-reimb-amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="${escapeHTML(String(total))}"><div class="field-error">请输入大于 0 的金额</div></div>
+    <div class="field full"><label class="field-label" for="veh-reimb-note"><span>备注<span class="hint">可选</span></span></label><input class="input" id="veh-reimb-note" type="text" maxlength="120" placeholder="采购说明、发票或交期备注" autocomplete="off"></div>
+    <div class="notice accent veh-reimb-notice full">${icon('info', 15)}<div>将为「${escapeHTML(vehicleName)}」关联 <strong>${unlinked.length}</strong> 项未关联${escapeHTML(meta.label)}并回写 <code>reimbId</code>，避免重复报销：<span class="veh-reimb-names">${namesPreview}</span></div></div>
+  </form>`;
+
+  const modal = openModal({
+    title: `发起${meta.label}报销`,
+    subtitle: `${vehicleName}${vehicle.code ? ` · ${vehicle.code}` : ''} · 仅包含未关联报销或流水的零件`,
+    iconName: 'receipt',
+    body,
+    footer: `<button type="button" class="btn ghost" data-modal-close>取消</button><button type="submit" form="veh-reimb-form" class="btn primary" data-veh-reimb-submit>${icon('receipt', 15)}确认发起报销</button>`,
+    onMount(el) {
+      const form = el.querySelector('#veh-reimb-form');
+      const titleInput = el.querySelector('#veh-reimb-title');
+      const amountInput = el.querySelector('#veh-reimb-amount');
+      const budgetSelect = el.querySelector('#veh-reimb-budget');
+      const noteInput = el.querySelector('#veh-reimb-note');
+      const submit = el.querySelector('[data-veh-reimb-submit]');
+      form?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!submit || submit.disabled) return;
+        const title = String(titleInput?.value || '').trim();
+        const amount = Number(amountInput?.value);
+        const mark = (input, bad) => { const wrap = input?.closest('.field'); if (wrap) wrap.classList.toggle('invalid', bad); };
+        let bad = false;
+        if (!title) { mark(titleInput, true); bad = true; } else mark(titleInput, false);
+        if (!Number.isFinite(amount) || amount <= 0) { mark(amountInput, true); bad = true; } else mark(amountInput, false);
+        if (bad) { toast('请检查标红的字段', 'warning'); return; }
+        submit.disabled = true;
+        submit.classList.add('is-loading');
+        try {
+          const latest = (ctx.data.vehicles || []).find((item) => String(item?.id) === String(vehicle.id)) || vehicle;
+          await createReimbursementFromParts({
+            vehicle: latest,
+            title,
+            budgetId: String(budgetSelect?.value || ''),
+            amount: Math.round(amount * 100) / 100,
+            note: String(noteInput?.value || '').trim(),
+            parts: unlinked.map((part) => String(part.id || '')).filter(Boolean),
+          });
+          modal.close();
+          toast(`已发起报销，${unlinked.length} 项${meta.label}已回写关联`, 'success');
+        } catch (error) {
+          if (submit.isConnected) {
+            submit.disabled = false;
+            submit.classList.remove('is-loading');
+          }
+          toast(error?.message || '发起报销失败，请稍后再试', 'error');
+        }
+      });
+    },
+  });
+  return modal;
 }
 
 /* --------------------------------------------------------------------------
@@ -1628,10 +1773,14 @@ export async function render(root, ctx) {
   /* ---------------- Parts purchase actions ---------------- */
   root.addEventListener('click', (event) => {
     const target = event.target instanceof Element
-      ? event.target.closest('[data-part-add], [data-part-edit], [data-part-del], [data-part-fav], [data-parts-action]')
+      ? event.target.closest('[data-part-add], [data-part-edit], [data-part-del], [data-part-fav], [data-parts-reimb], [data-parts-action]')
       : null;
     if (!target || !root.contains(target)) return;
     const vehicle = rawVehicle();
+    if (target.dataset.partsReimb) {
+      openPartsReimbModal(target.dataset.partsReimb === 'machined' ? 'machined' : 'standard', vehicle, ctx);
+      return;
+    }
     if (target.dataset.partAdd) {
       openPartModal(target.dataset.partAdd, vehicle, ctx, null);
       return;

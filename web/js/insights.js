@@ -225,12 +225,12 @@ export function buildAlerts(collections = {}, summary = null, options = {}) {
     });
   }
   for (const row of vehicleRows) {
-    const fin = vehicleFinance(row.vehicle, data.transactions);
+    const fin = vehicleFinance(row.vehicle, data.transactions, data.reimbursements);
     if (fin.budget > 0 && fin.remaining < 0) {
       push({
         id: `vehicle-budget-over-${row.vehicle.id}`, level: 'warning', category: 'vehicles', icon: 'wallet',
         title: `${row.vehicle.name || '未命名车辆'} 车辆预算超支 ${money2(Math.abs(fin.remaining))}`,
-        detail: `预算 ${money2(fin.budget)} · 已花 ${money2(fin.spent)} · 采购预估 ${money2(fin.partsTotal)}`,
+        detail: `预算 ${money2(fin.budget)} · 已花 ${money2(fin.spent)}${fin.pending > 0 ? ` · 在途报销 ${money2(fin.pending)}` : ''} · 采购预估 ${money2(fin.partsTotal)}`,
         action: { type: 'route', route: 'vehicles', query: { vehicle: row.vehicle.id } },
       });
     }
@@ -337,10 +337,11 @@ export function fleetProcurement(collections = {}) {
   const data = normalizeData(collections);
   const manufacturers = data.manufacturers;
   const transactions = data.transactions;
+  const reimbursements = data.reimbursements;
   const vehicles = data.vehicles.slice().sort(byOrderThenId);
   const vehicleRows = vehicles.map((vehicle) => {
     const parts = partsSummary(vehicle, manufacturers);
-    const finance = vehicleFinance(vehicle, transactions);
+    const finance = vehicleFinance(vehicle, transactions, reimbursements);
     const overall = vehicleOverall(vehicle);
     const commissioned = vehicleCommissioned(vehicle, overall);
     const serviceStatus = commissioned ? vehicleServiceStatus(vehicle) : '';
@@ -354,9 +355,12 @@ export function fleetProcurement(collections = {}) {
       serviceStatus,
       budget: finance.budget,
       spent: finance.spent,
-      partsEstimate: parts.total,
+      pending: finance.pending,
+      used: finance.used,
+      partsEstimate: finance.partsTotal,
       committed: finance.committed,
       remaining: finance.remaining,
+      estimatedRemaining: finance.estimatedRemaining,
       usageRate: finance.usageRate,
       standardTotal: parts.standardTotal,
       machinedTotal: parts.machinedTotal,

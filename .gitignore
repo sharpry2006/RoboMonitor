@@ -33,5 +33,6 @@ Thumbs.db
 .vibeboss/
 
 # 本地临时分析材料与检查输出（不属于项目）
+.tmp/
 .tmp_analog/
 .vault-check.out

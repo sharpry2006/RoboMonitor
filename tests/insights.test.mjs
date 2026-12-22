@@ -44,7 +44,7 @@ function fixture() {
     members: [{ id: 'm1', name: '张三', group: '机械', role: '组员', status: '在队', order: 1 }],
     budgets: [{ id: 'b1', name: '机械加工', amount: 100, order: 1, note: '' }],
     transactions: [
-      { id: 'tx1', title: '采购', amount: 700, type: '支出', budgetId: 'b1', date: '2026-12-18', handlerId: 'm1', vehicleId: 'veh-hero', note: '' },
+      { id: 'tx1', title: '采购', amount: 1100, type: '支出', budgetId: 'b1', date: '2026-12-18', handlerId: 'm1', vehicleId: 'veh-hero', note: '' },
     ],
     reimbursements: [
       { id: 'r1', title: '加急件', applicantId: 'm1', amount: 200, budgetId: 'b1', status: '审核中', submittedAt: '2026-12-17', invoiceCount: 1, note: '' },
@@ -136,8 +136,8 @@ test('insights：fleetProcurement 合并全车队零件并按供应商分组', (
   assert.equal(fleet.groups[1].total, 300);
   const heroRow = fleet.vehicles.find((row) => row.id === 'veh-hero');
   assert.equal(heroRow.budget, 1000);
-  assert.equal(heroRow.spent, 700);
-  assert.equal(heroRow.remaining, -200);
+  assert.equal(heroRow.spent, 1100);
+  assert.equal(heroRow.remaining, -100);
   assert.equal(heroRow.count, 2);
 });
 

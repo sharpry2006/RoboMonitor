@@ -1,11 +1,12 @@
 /* 采购与报价中心 · 全车队标准件 / 加工件统一比价、整批询价与在线 CNC 报价 */
 import { icon } from '../icons.js';
 import { buildFleetQuoteText, buildProcurementCSV, fleetProcurement } from '../insights.js';
+import { createReimbursementFromParts } from '../store.js';
 import {
-  badgeHTML, copyText, emptyHTML, pageHead, progressHTML, sectionHead, toast,
+  badgeHTML, copyText, emptyHTML, openModal, pageHead, progressHTML, sectionHead, toast,
 } from '../ui.js';
 import {
-  clamp, escapeHTML, fmtMoney, fmtNumber, num, safeUrl, todayISO,
+  byOrderThenId, clamp, escapeHTML, fmtMoney, fmtNumber, num, safeUrl, todayISO,
 } from '../utils.js';
 import {
   CNC_QUOTE_SITES, SERVICE_STATUS_META, VEHICLE_SERVICE_STATUSES, partsSummary, quoteText, vehicleVisual,
@@ -60,6 +61,60 @@ function money2(value) {
 
 function kindOf(item) {
   return item && item.kind === 'machined' ? 'machined' : 'standard';
+}
+
+function partLinked(item) {
+  if (!item || typeof item !== 'object') return false;
+  return item.purchased === true
+    || String(item.reimbId ?? '').trim() !== ''
+    || String(item.txnId ?? '').trim() !== '';
+}
+
+function partStatusBadgeHTML(item) {
+  if (!item || typeof item !== 'object') return '';
+  const txnId = String(item.txnId ?? '').trim();
+  const reimbId = String(item.reimbId ?? '').trim();
+  if (txnId) {
+    return `<span class="proc-part-flag is-txn" title="已关联采购流水 ${escapeHTML(txnId)}">${icon('checkCircle', 10)}已入账</span>`;
+  }
+  if (reimbId) {
+    return `<span class="proc-part-flag is-reimb" title="已关联报销单 ${escapeHTML(reimbId)}">${icon('receipt', 10)}已发起报销</span>`;
+  }
+  if (item.purchased === true) {
+    return `<span class="proc-part-flag is-bought" title="已标记采购">${icon('check', 10)}已采购</span>`;
+  }
+  return '';
+}
+
+function guessBudgetId(budgets, parts, kind = '') {
+  const list = Array.isArray(budgets) ? budgets : [];
+  if (!list.length) return '';
+  const haystack = (Array.isArray(parts) ? parts : [])
+    .map((part) => `${part?.name || ''} ${part?.spec || ''} ${part?.note || ''}`)
+    .join(' ');
+  const find = (pattern) => list.find((budget) => pattern.test(String(budget?.name || '')));
+  if (/电机|电调|主控|电控|线束|电源|电池|舵机|驱动|编码器|传感器/.test(haystack)) {
+    const hit = find(/电控|电子|电气/);
+    if (hit) return String(hit.id ?? '');
+  }
+  if (/相机|视觉|算力|算法/.test(haystack)) {
+    const hit = find(/算法|算力|视觉/);
+    if (hit) return String(hit.id ?? '');
+  }
+  if (/3D\s*打印|打印|PLA|PETG|ABS|耗材|线材|喷嘴/.test(haystack)) {
+    const hit = find(/打印|耗材/);
+    if (hit) return String(hit.id ?? '');
+  }
+  if (kind === 'machined' || /CNC|钣金|加工|阳极|6061|7075|激光|线切割/.test(haystack)) {
+    const hit = find(/机械|加工|钣金/);
+    if (hit) return String(hit.id ?? '');
+  }
+  if (/轴承|螺丝|紧固|工具|垫片/.test(haystack)) {
+    const hit = find(/硬件|耗材|工具/);
+    if (hit) return String(hit.id ?? '');
+  }
+  const fallback = find(/机械|加工/) || list[0];
+  return String(fallback?.id ?? '');
 }
 
 function hasActiveFilter() {
@@ -155,6 +210,7 @@ function buildView(fleet) {
       items,
       count: items.length,
       qty,
+      unlinkedCount: items.filter((item) => !partLinked(item)).length,
       standardTotal: groupStandard,
       machinedTotal: groupMachined,
       total: round2(groupStandard + groupMachined),
@@ -387,6 +443,7 @@ function groupItemRowHTML(item) {
   const companyLink = linkHref
     ? `<a class="icon-btn sm proc-link-btn" href="${escapeHTML(linkHref)}" target="_blank" rel="noopener noreferrer" title="打开购买 / 报价链接" aria-label="打开 ${escapeHTML(item.name || '零件')} 链接">${icon('external', 13)}</a>`
     : '<span class="proc-muted">—</span>';
+  const status = partStatusBadgeHTML(item);
 
   return `<tr>
     <td><a class="proc-veh-link" href="${escapeHTML(vehicleHref)}" title="前往车辆与 3D 查看该车">${escapeHTML(vehicleLabel)}</a></td>
@@ -396,6 +453,7 @@ function groupItemRowHTML(item) {
         <b>${escapeHTML(item.name || '未命名零件')}</b>
         ${item.spec ? `<small>规格：${escapeHTML(item.spec)}</small>` : ''}
         ${item.note ? `<small class="proc-part-note">备注：${escapeHTML(item.note)}</small>` : ''}
+        ${status ? `<span class="proc-part-flags">${status}</span>` : ''}
       </div>
     </td>
     <td class="td-num">${escapeHTML(fmtNumber(item.qty))}</td>
@@ -450,6 +508,7 @@ function supplierCardHTML(group) {
           <div class="proc-mini is-total"><span>合计</span><b>${escapeHTML(money2(group.total))}</b></div>
         </div>
         <div class="proc-supplier-actions">
+          <button type="button" class="btn subtle sm proc-reimb-btn" data-proc-action="create-reimb" data-key="${escapeHTML(key)}"${num(group.unlinkedCount) > 0 ? '' : ' disabled'} title="${num(group.unlinkedCount) > 0 ? `将 ${escapeHTML(fmtNumber(group.unlinkedCount))} 项未关联零件发起报销` : '该分组没有可发起报销的未关联零件'}">${icon('receipt', 12)}发起报销</button>
           ${group.supplierId ? `<a class="proc-mfr-link" href="#/manufacturers" title="前往加工商汇总页查看 / 管理收藏">${icon('factory', 12)}查看加工商</a>` : ''}
           <button type="button" class="btn subtle sm proc-toggle-btn" data-proc-action="toggle-group" data-key="${escapeHTML(key)}" aria-expanded="${expanded}">${icon('chevronDown', 13, expanded ? 'proc-rot' : '')}${expanded ? '收起明细' : '展开明细'}</button>
         </div>
@@ -520,7 +579,11 @@ function vehicleTableHTML(view) {
   const rows = view.vehicleRows.map((row) => {
     const stat = row.stat;
     const budget = num(row.budget);
+    const spent = num(row.spent);
+    const pending = num(row.pending);
     const remaining = num(row.remaining);
+    const estimatedRemaining = num(row.estimatedRemaining);
+    const partsEstimate = num(row.partsEstimate);
     const batchQuote = num(row.batchQuoteTotal);
     const hasBatch = batchQuote > 0;
     const batchNote = String(row.batchQuoteNote || '').trim();
@@ -536,7 +599,7 @@ function vehicleTableHTML(view) {
       ? `<div class="proc-batch-cell" title="${escapeHTML(batchNote || '整批议价')}"><b>整批 ${escapeHTML(money2(batchQuote))}</b>${batchNote ? `<small>${escapeHTML(batchNote)}</small>` : ''}</div>`
       : '<span class="proc-muted">未填写</span>';
     const usageRate = num(row.usageRate);
-    const usageTone = remaining < 0 || usageRate > 100 ? 'danger' : usageRate >= 85 ? 'warning' : 'success';
+    const usageTone = estimatedRemaining < 0 || usageRate > 100 ? 'danger' : usageRate >= 85 ? 'warning' : 'success';
     const usageBar = budget > 0
       ? `<div class="proc-fin-bar" title="预算已占用 ${escapeHTML(fmtNumber(usageRate))}%">${progressHTML(clamp(usageRate, 0, 100), { tone: usageTone, size: 'thin', label: `${row.name || '未命名车辆'} 预算使用率` })}</div>`
       : '';
@@ -553,8 +616,10 @@ function vehicleTableHTML(view) {
       <td>
         <div class="proc-fin">
           <div class="proc-fin-line"><span>预算</span><b${budget > 0 ? '' : ' class="proc-muted"'}>${budget > 0 ? escapeHTML(money2(budget)) : '未设预算'}</b></div>
-          <div class="proc-fin-line"><span>已花费</span><b>${escapeHTML(money2(row.spent))}</b></div>
-          <div class="proc-fin-line${remaining < 0 ? ' is-danger' : ''}"><span>预计结余</span><b>${escapeHTML(money2(remaining))}</b></div>
+          <div class="proc-fin-line" title="关联本车的支出流水合计"><span>已花支出</span><b>${escapeHTML(money2(spent))}</b></div>
+          <div class="proc-fin-line" title="关联本车的在途报销（待审核 / 审核中 / 已批准）"><span>在途报销</span><b>${escapeHTML(money2(pending))}</b></div>
+          <div class="proc-fin-line${remaining < 0 ? ' is-danger' : ''}" title="预算 −（已花支出 + 在途报销）"><span>预算剩余</span><b>${escapeHTML(money2(remaining))}</b></div>
+          <div class="proc-fin-line${estimatedRemaining < 0 ? ' is-danger' : ''}" title="预算剩余扣除未关联采购预估 ${escapeHTML(money2(partsEstimate))} 后的预计结余"><span>预计结余</span><b>${escapeHTML(money2(estimatedRemaining))}</b></div>
           ${usageBar}
         </div>
       </td>
@@ -574,7 +639,7 @@ function vehicleTableHTML(view) {
           <th class="td-num">明细合计</th>
           <th>整批报价</th>
           <th class="td-num">节省</th>
-          <th>预算 / 已花费 / 预计结余</th>
+          <th>预算 / 支出 / 结余</th>
           <th class="td-actions">操作</th>
         </tr>
       </thead>
@@ -761,6 +826,149 @@ export async function render(root, ctx) {
     void copyText(text, `已复制「${name}」询价清单`);
   };
 
+  const openGroupReimbModal = (groupKey) => {
+    const key = String(groupKey || '');
+    if (!key) return null;
+    const fleet = getFleet();
+    const view = buildView(fleet);
+    const group = view.groups.find((item) => String(item.key) === key)
+      || fleet.groups.find((item) => String(item.key) === key);
+    if (!group) {
+      toast('供应商分组不存在或已被筛选隐藏', 'warning');
+      return null;
+    }
+    const unlinked = asArray(group.items).filter((item) => !partLinked(item));
+    if (!unlinked.length) {
+      toast('该分组没有可发起报销的未关联零件', 'info');
+      return null;
+    }
+    const rawVehicles = asArray(getData().vehicles);
+    const vehicleMap = new Map();
+    for (const item of unlinked) {
+      const vid = String(item.vehicleId ?? '').trim();
+      if (!vid) continue;
+      if (!vehicleMap.has(vid)) {
+        const raw = rawVehicles.find((vehicle) => String(vehicle?.id) === vid);
+        if (!raw) continue;
+        vehicleMap.set(vid, {
+          id: vid,
+          raw,
+          name: String(raw.name || item.vehicleName || '未命名车辆'),
+          code: String(raw.code || item.vehicleCode || ''),
+          parts: [],
+        });
+      }
+      vehicleMap.get(vid).parts.push(item);
+    }
+    const entries = [...vehicleMap.values()];
+    if (!entries.length) {
+      toast('未找到对应车辆，无法发起报销', 'warning');
+      return null;
+    }
+    const supplierName = group.name && group.name !== '未指定供应商' ? String(group.name) : '';
+    const budgets = [...asArray(getData().budgets)].sort(byOrderThenId);
+    const vehicleLabel = (entry) => `${entry.name}${entry.code ? `（${entry.code}）` : ''}（${entry.parts.length} 项）`;
+    const titleFor = (entry) => `零件报销 · ${entry.name}${supplierName ? ` · ${supplierName}` : ''}`;
+    const amountFor = (entry) => round2(entry.parts.reduce((total, part) => total + num(part.subtotal), 0));
+    const kindFor = (entry) => (entry.parts.length && entry.parts.every((part) => kindOf(part) === 'machined') ? 'machined' : '');
+    const budgetFor = (entry) => guessBudgetId(budgets, entry.parts, kindFor(entry));
+    const first = entries[0];
+    const vehicleField = entries.length > 1
+      ? `<div class="field full"><label class="field-label" for="proc-reimb-vehicle"><span>车辆</span></label><select class="select" id="proc-reimb-vehicle">${entries.map((entry) => `<option value="${escapeHTML(entry.id)}">${escapeHTML(vehicleLabel(entry))}</option>`).join('')}</select></div>`
+      : `<div class="field full"><span class="field-label">车辆</span><div class="proc-reimb-vehicle">${icon('car', 13)}<b>${escapeHTML(first.name)}</b>${first.code ? `<span class="tag mono">${escapeHTML(first.code)}</span>` : ''}<span class="dim">${first.parts.length} 项未关联零件</span></div></div>`;
+    const body = `<form id="proc-reimb-form" class="form-grid" novalidate>
+      ${vehicleField}
+      <div class="field full"><label class="field-label" for="proc-reimb-title"><span>报销标题</span></label><input class="input" id="proc-reimb-title" type="text" maxlength="80" value="${escapeHTML(titleFor(first))}" autocomplete="off"><div class="field-error">请填写报销标题</div></div>
+      <div class="field"><label class="field-label" for="proc-reimb-budget"><span>预算分类</span></label><select class="select" id="proc-reimb-budget"></select></div>
+      <div class="field"><label class="field-label" for="proc-reimb-amount"><span>报销金额（元）</span></label><input class="input" id="proc-reimb-amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="${escapeHTML(String(amountFor(first)))}"><div class="field-error">请输入大于 0 的金额</div></div>
+      <div class="field full"><label class="field-label" for="proc-reimb-note"><span>备注<span class="hint">可选</span></span></label><input class="input" id="proc-reimb-note" type="text" maxlength="120" placeholder="采购说明、发票或交期备注" autocomplete="off"></div>
+      <div class="notice accent proc-reimb-notice full" data-reimb-preview></div>
+    </form>`;
+
+    const modal = openModal({
+      title: '发起零件报销',
+      subtitle: `${supplierName || '未指定供应商'} · 仅包含未关联报销或流水的零件`,
+      iconName: 'receipt',
+      body,
+      footer: `<button type="button" class="btn ghost" data-modal-close>取消</button><button type="submit" form="proc-reimb-form" class="btn primary" data-proc-reimb-submit>${icon('receipt', 15)}确认发起报销</button>`,
+      onMount(el) {
+        const form = el.querySelector('#proc-reimb-form');
+        const vehicleSelect = el.querySelector('#proc-reimb-vehicle');
+        const titleInput = el.querySelector('#proc-reimb-title');
+        const budgetSelect = el.querySelector('#proc-reimb-budget');
+        const amountInput = el.querySelector('#proc-reimb-amount');
+        const noteInput = el.querySelector('#proc-reimb-note');
+        const preview = el.querySelector('[data-reimb-preview]');
+        const submit = el.querySelector('[data-proc-reimb-submit]');
+        let current = first;
+
+        const fillBudget = (entry) => {
+          if (!budgetSelect) return;
+          const selected = budgetFor(entry);
+          budgetSelect.innerHTML = [
+            '<option value="">未分类</option>',
+            ...budgets.map((budget) => `<option value="${escapeHTML(budget.id)}"${String(budget.id) === String(selected) ? ' selected' : ''}>${escapeHTML(budget.name || '未命名分类')}</option>`),
+          ].join('');
+        };
+        const paintPreview = (entry) => {
+          if (!preview) return;
+          const names = entry.parts.slice(0, 4).map((part) => escapeHTML(part.name || '未命名零件')).join('、');
+          const more = entry.parts.length > 4 ? ` 等 ${entry.parts.length} 项` : '';
+          preview.innerHTML = `${icon('info', 15)}<div>将为「${escapeHTML(entry.name)}」关联 <strong>${entry.parts.length}</strong> 项未关联零件并回写 <code>reimbId</code>，避免重复报销：<span class="proc-reimb-names">${names}${more}</span></div>`;
+        };
+        const syncFor = (entry) => {
+          current = entry;
+          if (titleInput) titleInput.value = titleFor(entry);
+          if (amountInput) amountInput.value = String(amountFor(entry));
+          fillBudget(entry);
+          paintPreview(entry);
+        };
+        syncFor(first);
+        vehicleSelect?.addEventListener('change', () => {
+          const next = entries.find((entry) => entry.id === vehicleSelect.value);
+          if (next) syncFor(next);
+        });
+
+        form?.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          if (!submit || submit.disabled) return;
+          const title = String(titleInput?.value || '').trim();
+          const amount = Number(amountInput?.value);
+          const mark = (input, bad) => { const wrap = input?.closest('.field'); if (wrap) wrap.classList.toggle('invalid', bad); };
+          let bad = false;
+          if (!title) { mark(titleInput, true); bad = true; } else mark(titleInput, false);
+          if (!Number.isFinite(amount) || amount <= 0) { mark(amountInput, true); bad = true; } else mark(amountInput, false);
+          if (bad) { toast('请检查标红的字段', 'warning'); return; }
+          submit.disabled = true;
+          submit.classList.add('is-loading');
+          try {
+            const latestVehicles = asArray(getData().vehicles);
+            const raw = latestVehicles.find((vehicle) => String(vehicle?.id) === current.id) || current.raw;
+            const partIds = current.parts.map((part) => String(part.id ?? '').trim()).filter(Boolean);
+            await createReimbursementFromParts({
+              vehicle: raw,
+              supplierName,
+              title,
+              budgetId: String(budgetSelect?.value || ''),
+              amount: Math.round(amount * 100) / 100,
+              note: String(noteInput?.value || '').trim(),
+              partIds,
+            });
+            modal.close();
+            toast(`已发起报销，${current.parts.length} 项零件已回写关联`, 'success');
+          } catch (error) {
+            if (submit.isConnected) {
+              submit.disabled = false;
+              submit.classList.remove('is-loading');
+            }
+            toast(error?.message || '发起报销失败，请稍后再试', 'error');
+          }
+        });
+      },
+    });
+    return modal;
+  };
+
   const onClick = (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
@@ -819,6 +1027,10 @@ export async function render(root, ctx) {
       }
       paintResults();
       focusToggle(key);
+      return;
+    }
+    if (action === 'create-reimb') {
+      openGroupReimbModal(el.dataset.key || '');
       return;
     }
     if (action === 'copy-vehicle') {

@@ -11,7 +11,7 @@ import {
   barsLegendHTML, barsSVG, bindChartInteractions, donutSVG, legendHTML,
 } from '../charts.js';
 import { icon } from '../icons.js';
-import { refreshData } from '../store.js';
+import { createLinkedTask, refreshData } from '../store.js';
 import {
   avatarHTML, badgeHTML, copyText, emptyHTML, openModal, pageHead, ringHTML, toast,
 } from '../ui.js';
@@ -98,6 +98,31 @@ function sourceIcon(source) {
   if (key === 'bambu-mqtt') return 'wifi';
   if (key === 'bambu-auto-notify' || key === 'bambu-csv' || key === 'csv-upload') return 'file';
   return 'link';
+}
+
+function printOwnerMember(job) {
+  const name = text(job?.ownerName).trim();
+  const sid = text(job?.studentId).trim();
+  const members = asList(activeCtx?.data?.members);
+  if (name) {
+    const byName = members.find((member) => member && text(member.name).trim() === name);
+    if (byName) return byName;
+  }
+  if (sid) {
+    const bySid = members.find((member) => member && text(member.studentId).trim() === sid);
+    if (bySid) return bySid;
+  }
+  return null;
+}
+
+function existingPrintJobTask(job) {
+  const id = text(job?.id).trim();
+  if (!id) return null;
+  const tasks = asList(activeCtx?.data?.tasks);
+  return tasks.find((task) => task
+    && task.source === 'printJob'
+    && String(task.sourceId || '') === id
+    && task.status !== '已完成') || null;
 }
 
 function hasActiveFilters() {
@@ -498,6 +523,13 @@ function jobRowHTML(job) {
   const meta = jobResultMeta(result);
   const source = text(job.source).trim();
   const startedTitle = job.startedAt ? fmtDateTime(job.startedAt, { year: true }) : '未知开始时间';
+  const failed = result === '失败';
+  const linkedTask = failed ? existingPrintJobTask(job) : null;
+  const actionCell = failed
+    ? (linkedTask
+      ? `<button type="button" class="btn subtle sm prt-job-totask is-done" data-action="job-to-task" data-job-id="${escapeHTML(text(job.id))}" disabled title="已转待办：${escapeHTML(linkedTask.title || '')}">${icon('checkCircle', 12)}已转待办</button>`
+      : `<button type="button" class="btn subtle sm prt-job-totask" data-action="job-to-task" data-job-id="${escapeHTML(text(job.id))}" title="为失败任务创建待办">${icon('kanban', 12)}转待办</button>`)
+    : '<span class="prt-none">—</span>';
 
   let owner;
   if (ownerName) {
@@ -518,6 +550,7 @@ function jobRowHTML(job) {
     <td class="prt-cell-num prt-cell-est">${durationCell(job.estimatedMinutes)}</td>
     <td class="prt-cell-num prt-cell-mat">${gramsCell(job.materialGrams)}</td>
     <td class="prt-cell-source"><span class="tag prt-src-tag" title="来源：${escapeHTML(source || '未知')}">${icon(sourceIcon(source), 11)}<span class="prt-src-tag-text">${escapeHTML(sourceLabel(source))}</span></span></td>
+    <td class="prt-cell-act">${actionCell}</td>
   </tr>`;
 }
 
@@ -584,7 +617,7 @@ function jobsBodyHTML(ctx) {
       <table class="table prt-table">
         <caption class="prt-sr-only">打印任务记录，按开始时间倒序排列</caption>
         <colgroup>
-          <col class="prt-col-when"><col class="prt-col-printer"><col><col class="prt-col-owner"><col class="prt-col-result"><col class="prt-col-dur"><col class="prt-col-est"><col class="prt-col-mat"><col class="prt-col-src">
+          <col class="prt-col-when"><col class="prt-col-printer"><col><col class="prt-col-owner"><col class="prt-col-result"><col class="prt-col-dur"><col class="prt-col-est"><col class="prt-col-mat"><col class="prt-col-src"><col class="prt-col-act">
         </colgroup>
         <thead>
           <tr>
@@ -597,6 +630,7 @@ function jobsBodyHTML(ctx) {
             <th scope="col" class="prt-col-num">预估</th>
             <th scope="col" class="prt-col-num">耗材</th>
             <th scope="col">来源</th>
+            <th scope="col" class="prt-col-act">操作</th>
           </tr>
         </thead>
         <tbody>${m.rows.map(jobRowHTML).join('')}</tbody>
@@ -909,6 +943,52 @@ async function runBotTest() {
   }
 }
 
+async function turnJobIntoTask(button) {
+  if (!(button instanceof HTMLElement) || button.disabled) return;
+  const jobId = text(button.dataset.jobId).trim();
+  const jobs = asList(activeCtx?.summary?.printJobs?.items);
+  const job = jobs.find((item) => item && text(item.id).trim() === jobId);
+  if (!job) {
+    toast('打印任务不存在或已刷新', 'warning');
+    return;
+  }
+  if (text(job.result).trim() !== '失败') {
+    toast('仅失败的打印任务可以转待办', 'warning');
+    return;
+  }
+  const existing = existingPrintJobTask(job);
+  if (existing) {
+    toast(`该失败任务已转待办：${existing.title || '待办任务'}`, 'info');
+    return;
+  }
+  const taskName = text(job.taskName).trim() || '未命名任务';
+  const printerName = text(job.printerName).trim() || '未知打印机';
+  const owner = printOwnerMember(job);
+  const started = job.startedAt ? fmtDateTime(job.startedAt, { year: true }) : '';
+  const title = `处理打印失败：${taskName}`;
+  const description = `打印任务「${taskName}」在「${printerName}」失败${started ? `（开始于 ${started}）` : ''}${text(job.ownerName).trim() ? ` · 解析负责人：${text(job.ownerName).trim()}` : ''}`;
+  button.disabled = true;
+  button.classList.add('is-loading');
+  try {
+    await createLinkedTask({
+      title,
+      category: '机械',
+      ownerId: owner?.id || '',
+      assigneeIds: owner ? [owner.id] : [],
+      description,
+      source: 'printJob',
+      sourceId: text(job.id).trim(),
+    });
+    toast(owner ? `已转待办并指派给「${owner.name || '负责人'}」` : '已转待办（未匹配到负责人）', 'success');
+  } catch (error) {
+    if (button.isConnected) {
+      button.disabled = false;
+      button.classList.remove('is-loading');
+    }
+    toast(error?.message || '转待办失败，请稍后再试', 'error');
+  }
+}
+
 function handleClick(event) {
   const target = event.target instanceof Element
     ? event.target.closest('[data-action], [data-result], [data-page]')
@@ -965,6 +1045,9 @@ function handleClick(event) {
       break;
     case 'bot-copy':
       if (botState?.reply) copyText(botState.reply, '机器人回复已复制');
+      break;
+    case 'job-to-task':
+      turnJobIntoTask(target);
       break;
     default:
       break;

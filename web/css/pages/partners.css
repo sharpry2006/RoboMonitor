@@ -1480,6 +1480,54 @@
   background: var(--warning-soft);
 }
 
+.spo-sync {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  padding-top: 9px;
+  border-top: 1px dashed var(--stroke);
+}
+
+.spo-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.spo-sync-badge.success {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.spo-sync-badge.warning {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.spo-sync-badge.danger {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.spo-sync-btn {
+  margin-left: auto;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .spo-note {
   display: flex;
   align-items: flex-start;

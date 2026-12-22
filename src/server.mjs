@@ -47,6 +47,7 @@ import {
   buildAiManifest,
   buildAiReport,
   buildAiSnapshot,
+  buildDisplayPayload,
   VEHICLE_SERVICE_STATUSES,
 } from './domain.mjs';
 import { detectApps, launchTarget } from './launcher.mjs';
@@ -475,6 +476,7 @@ export function createMonitorServer(options = {}) {
           aiReport: 'GET /api/ai/report',
           aiQuery: 'POST /api/ai/query',
           aiApply: 'POST /api/ai/apply',
+          display: 'GET /api/display',
         },
         auth: { required: Boolean(config.syncToken) },
       },
@@ -816,6 +818,11 @@ export function createMonitorServer(options = {}) {
       : 'local';
     manifest.agent = aiAgentId(req);
     return { body: manifest };
+  }
+
+  async function handleDisplay() {
+    const payload = buildDisplayPayload(aiCollectionSnapshot(), { now: now() });
+    return { body: { ok: true, ...payload } };
   }
 
   async function handleAiSnapshot({ req, res, query }) {
@@ -1202,6 +1209,7 @@ export function createMonitorServer(options = {}) {
     { method: 'GET', path: '/api/ai/report', modes: ['local', 'server'], access: 'public', handler: handleAiReport },
     { method: 'POST', path: '/api/ai/query', modes: ['local', 'server'], access: 'public', handler: handleAiQuery },
     { method: 'POST', path: '/api/ai/apply', modes: ['local', 'server'], access: 'public', handler: handleAiApply },
+    { method: 'GET', path: '/api/display', modes: ['local', 'server'], access: 'public', handler: handleDisplay },
     // 认证与个人配置（local / server 均可用；server 模式这些路径不走机器令牌）
     { method: 'GET', path: '/api/auth/status', modes: ['local', 'server'], access: 'public', handler: handleAuthStatus },
     { method: 'POST', path: '/api/auth/setup', modes: ['local', 'server'], access: 'public', handler: handleAuthSetup },
@@ -1231,6 +1239,7 @@ export function createMonitorServer(options = {}) {
     if (pathname === '/api/health') return true;
     if (pathname === '/api/auth/status' || pathname === '/api/auth/setup' || pathname === '/api/auth/login' || pathname === '/api/auth/logout') return true;
     if (pathname.startsWith('/api/ai/')) return true;
+    if (pathname === '/api/display') return true;
     return false;
   }
 
@@ -1353,7 +1362,7 @@ export function createMonitorServer(options = {}) {
         let expected = config.syncToken;
         if (pathname === '/api/bot/onebot') expected = config.onebotWebhookToken || config.botToken || config.syncToken;
         else if (pathname === '/api/bot/query') expected = config.botToken || config.syncToken;
-        else if (pathname.startsWith('/api/ai/')) expected = config.aiToken || config.botToken || config.syncToken;
+        else if (pathname.startsWith('/api/ai/') || pathname === '/api/display') expected = config.aiToken || config.botToken || config.syncToken;
         if (!authorize(req, expected)) {
           sendJson(res, 401, { ok: false, error: '未授权：缺少或无效的访问令牌' }, { 'WWW-Authenticate': 'Bearer' });
           return;

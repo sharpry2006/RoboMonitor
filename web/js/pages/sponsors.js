@@ -4,7 +4,7 @@ import {
 } from '../charts.js';
 import { icon } from '../icons.js';
 import { openRecordForm } from '../forms.js';
-import { deleteRecord } from '../store.js';
+import { deleteRecord, syncSponsorTransaction } from '../store.js';
 import {
   confirmDialog, emptyHTML, pageHead, progressHTML, ringHTML, statusBadge, statusTone, toast,
 } from '../ui.js';
@@ -158,6 +158,33 @@ function dueFlagHTML(item) {
   if (days === 0) return `<span class="spo-due-flag warning">${icon('clock', 11)}今天截止</span>`;
   if (days <= 7) return `<span class="spo-due-flag warning">${icon('clock', 11)}${days} 天后截止</span>`;
   return '';
+}
+
+function sponsorSyncStatus(item, ctx) {
+  if (!item || item.type !== '现金' || !(num(item.received) > 0)) return null;
+  const id = String(item.id ?? '');
+  const transactions = Array.isArray(ctx?.data?.transactions) ? ctx.data.transactions : [];
+  const linked = transactions.find((txn) => txn && String(txn.id) === `spo-${id}`);
+  if (!linked) {
+    return { key: 'pending', label: '未同步', tone: 'warning', iconName: 'cloud' };
+  }
+  if (Math.abs(num(linked.amount) - num(item.received)) > 0.005) {
+    return { key: 'mismatch', label: '金额不一致', tone: 'danger', iconName: 'alert' };
+  }
+  return { key: 'synced', label: '已同步', tone: 'success', iconName: 'cloudCheck' };
+}
+
+function syncBlockHTML(item, ctx) {
+  const status = sponsorSyncStatus(item, ctx);
+  if (!status) return '';
+  const id = String(item.id ?? '');
+  const title = status.key === 'synced'
+    ? '重新同步到收入流水（按最新已到账金额覆盖）'
+    : '调用同步到收入流水（确定性 ID spo-<id>，不会重复生成）';
+  return `<div class="spo-sync is-${status.key}">
+    <span class="spo-sync-badge ${escapeHTML(status.tone)}" title="关联收入流水 spo-${escapeHTML(id)}">${icon(status.iconName, 11)}${escapeHTML(status.label)}</span>
+    <button type="button" class="btn subtle sm spo-sync-btn" data-spo-action="sync-txn" title="${escapeHTML(title)}">${icon('sync', 12)}同步到收入流水</button>
+  </div>`;
 }
 
 /* --------------------------------------------------------------------------
@@ -341,7 +368,7 @@ function toolsHTML(items, filtered) {
   </div>`;
 }
 
-function cardHTML(item) {
+function cardHTML(item, ctx) {
   const id = String(item.id ?? '');
   const name = String(item.name ?? '').trim() || '未命名赞助商';
   const type = String(item.type ?? '').trim() || '未分类';
@@ -417,6 +444,8 @@ function cardHTML(item) {
       <span class="spo-date">${icon('flag', 12)}<span class="spo-date-label">截止</span><span class="spo-date-value">${escapeHTML(due)}</span>${flag}</span>
     </div>
 
+    ${syncBlockHTML(item, ctx)}
+
     <div class="spo-note${note ? '' : ' is-empty'}">
       ${icon('file', 13)}
       <span class="spo-note-text"${note ? ` title="${escapeHTML(note)}"` : ''}>${note ? escapeHTML(note) : '暂无备注'}</span>
@@ -473,7 +502,7 @@ function followupHTML(items) {
   </section>`;
 }
 
-function resultsHTML(filtered) {
+function resultsHTML(filtered, ctx) {
   if (!filtered.length) {
     return `<div class="card spo-noresult">${emptyHTML({
       iconName: 'search',
@@ -482,7 +511,7 @@ function resultsHTML(filtered) {
       action: `<button type="button" class="btn subtle" data-spo-action="clear-filters">${icon('rotate', 14)}清除筛选</button>`,
     })}</div>`;
   }
-  return `<div class="spo-grid">${filtered.map((item) => cardHTML(item)).join('')}</div>${followupHTML(filtered)}`;
+  return `<div class="spo-grid">${filtered.map((item) => cardHTML(item, ctx)).join('')}</div>${followupHTML(filtered)}`;
 }
 
 function focusBy(container, selector, key, value) {
@@ -506,7 +535,7 @@ export async function render(root, ctx) {
     const filtered = filterSponsors(getSummary());
     const box = root.querySelector('[data-spo-results]');
     if (!box) return;
-    box.innerHTML = resultsHTML(filtered);
+    box.innerHTML = resultsHTML(filtered, ctx);
     const count = root.querySelector('[data-spo-count]');
     if (count) count.textContent = countText(filtered.length, items.length);
     const clear = root.querySelector('[data-spo-action="clear-filters"]');
@@ -526,7 +555,7 @@ export async function render(root, ctx) {
       heroHTML(summary),
       chartsHTML(items),
       toolsHTML(items, filtered),
-      `<div data-spo-results>${resultsHTML(filtered)}</div>`,
+      `<div data-spo-results>${resultsHTML(filtered, ctx)}</div>`,
     ].join('');
   };
 
@@ -548,6 +577,30 @@ export async function render(root, ctx) {
       toast(`已删除「${name}」`, 'success');
     } catch (error) {
       toast(error?.message || '删除失败，请稍后再试', 'error');
+    }
+  };
+
+  const handleSync = async (id, button) => {
+    const raw = (ctx?.data?.sponsors || []).find((entry) => String(entry?.id) === String(id));
+    if (!raw) {
+      toast('赞助商不存在或已被删除', 'warning');
+      return;
+    }
+    if (button instanceof HTMLButtonElement) {
+      if (button.disabled) return;
+      button.disabled = true;
+      button.classList.add('is-loading');
+    }
+    try {
+      await syncSponsorTransaction({ ...raw });
+      const name = String(raw.name ?? '').trim() || '未命名赞助商';
+      toast(`已将「${name}」同步到收入流水`, 'success');
+    } catch (error) {
+      if (button instanceof HTMLButtonElement && button.isConnected) {
+        button.disabled = false;
+        button.classList.remove('is-loading');
+      }
+      toast(error?.message || '同步失败，请稍后再试', 'error');
     }
   };
 
@@ -600,6 +653,7 @@ export async function render(root, ctx) {
     if (!id) return;
     if (action === 'edit') openRecordForm('sponsors', { id });
     else if (action === 'delete') void handleDelete(id);
+    else if (action === 'sync-txn') void handleSync(id, el);
   };
 
   const onInput = (event) => {

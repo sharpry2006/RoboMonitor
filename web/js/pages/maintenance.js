@@ -1,7 +1,7 @@
 /* 车辆维护 · 在编管理：100% 自动在编、运行状态切换与状态变更记录 */
 import { icon } from '../icons.js';
 import { openRecordForm } from '../forms.js';
-import { saveRecord, state } from '../store.js';
+import { createLinkedTask, ensurePreMatchChecklist, saveRecord, state } from '../store.js';
 import {
   avatarHTML, emptyHTML, linkHTML, openModal, pageHead, progressHTML, sectionHead, toast,
 } from '../ui.js';
@@ -10,7 +10,8 @@ import {
   round, todayISO,
 } from '../utils.js';
 import {
-  SERVICE_STATUS_META, VEHICLE_SERVICE_STATUSES, normalizeVehicleExtended, partsSummary,
+  SERVICE_STATUS_META, VEHICLE_SERVICE_STATUSES, checklistStats, ensureChecklist, normalizeVehicleExtended,
+  partsSummary,
   recordStatusChange, vehicleFinance, vehicleOverall, vehicleTaskStats, vehicleVisual,
 } from '../vehicle-model.js';
 
@@ -182,6 +183,7 @@ function buildModel(ctx) {
     if (member && member.id !== undefined) memberById.set(String(member.id), member);
   }
   const transactions = Array.isArray(data.transactions) ? data.transactions : [];
+  const reimbursements = Array.isArray(data.reimbursements) ? data.reimbursements : [];
   const manufacturers = Array.isArray(data.manufacturers) ? data.manufacturers : [];
   const tasks = Array.isArray(data.tasks) ? data.tasks : [];
   const today = todayISO();
@@ -202,10 +204,13 @@ function buildModel(ctx) {
     const type = String(extended.type ?? source.type ?? '').trim();
     const commissionedAt = String(extended.commissionedAt ?? source.commissionedAt ?? '').trim();
     const progress = { ...(extended.progress || source.progress || {}) };
-    const finance = safeCall(vehicleFinance, {}, extended, transactions);
+    const finance = safeCall(vehicleFinance, {}, extended, transactions, reimbursements);
     const parts = safeCall(partsSummary, {}, extended, manufacturers);
     const taskStats = safeCall(vehicleTaskStats, {}, extended, tasks, today);
     const statusLog = normalizeLog(extended.statusLog);
+    const checklistMerged = safeCall(ensureChecklist, { checklist: [] }, extended);
+    const checklist = Array.isArray(checklistMerged?.checklist) ? checklistMerged.checklist : [];
+    const checklistStat = safeCall(checklistStats, { total: 0, done: 0, pending: 0, rate: 0, complete: false }, checklist);
     const ownerName = owner ? String(owner.name || '') : '';
     return {
       id,
@@ -224,6 +229,8 @@ function buildModel(ctx) {
       finance,
       parts,
       taskStats,
+      checklist,
+      checklistStats: checklistStat,
       haystack: [name, code, ownerName].join(' ').toLowerCase(),
     };
   });
@@ -425,8 +432,10 @@ function financeHTML(vehicle) {
   const parts = vehicle.parts || {};
   const budget = num(fin.budget);
   const spent = num(fin.spent);
+  const pending = num(fin.pending);
   const partsTotal = num(fin.partsTotal);
   const remaining = num(fin.remaining);
+  const estimatedRemaining = num(fin.estimatedRemaining);
   const rawUsage = round(num(fin.usageRate));
   const usage = clamp(rawUsage, 0, 100);
   const hasBudget = budget > 0;
@@ -448,9 +457,11 @@ function financeHTML(vehicle) {
     </div>
     <div class="ms-fin-grid">
       <div class="ms-fin-cell"><span class="ms-fin-label">预算</span><b class="ms-fin-value" title="${escapeHTML(fmtMoney(budget))}">${escapeHTML(fmtMoney(budget))}</b></div>
-      <div class="ms-fin-cell"><span class="ms-fin-label">已花费</span><b class="ms-fin-value" title="${escapeHTML(fmtMoney(spent))}">${escapeHTML(fmtMoney(spent))}</b></div>
+      <div class="ms-fin-cell"><span class="ms-fin-label">已花支出</span><b class="ms-fin-value" title="${escapeHTML(fmtMoney(spent))}">${escapeHTML(fmtMoney(spent))}</b></div>
+      <div class="ms-fin-cell"><span class="ms-fin-label">在途报销</span><b class="ms-fin-value" title="${escapeHTML(fmtMoney(pending))}">${escapeHTML(fmtMoney(pending))}</b></div>
+      <div class="ms-fin-cell"><span class="ms-fin-label">预算剩余</span><b class="ms-fin-value ${remainingClass}" title="${escapeHTML(fmtMoney(remaining))}">${escapeHTML(fmtMoney(remaining))}</b></div>
       <div class="ms-fin-cell"><span class="ms-fin-label">采购预估</span><b class="ms-fin-value" title="${escapeHTML(fmtMoney(partsTotal))}">${escapeHTML(fmtMoney(partsTotal))}</b></div>
-      <div class="ms-fin-cell"><span class="ms-fin-label">剩余</span><b class="ms-fin-value ${remainingClass}" title="${escapeHTML(fmtMoney(remaining))}">${escapeHTML(fmtMoney(remaining))}</b></div>
+      <div class="ms-fin-cell"><span class="ms-fin-label">预计结余</span><b class="ms-fin-value ${estimatedRemaining < 0 ? 'is-danger' : ''}" title="预算剩余扣除未关联采购预估 ${escapeHTML(fmtMoney(partsTotal))}">${escapeHTML(fmtMoney(estimatedRemaining))}</b></div>
     </div>
     ${hasBudget ? `<div class="ms-fin-bar">${progressHTML(usage, { tone: usageTone, size: 'thin', label: `${vehicle.name} 预算使用率 ${rawUsage}%` })}</div>` : ''}
     <div class="ms-fin-note">
@@ -474,6 +485,25 @@ function taskStatsHTML(vehicle) {
     ${doing > 0 ? `<span class="ms-task-doing" title="进行中的关联任务">${icon('activity', 11)}进行中 ${fmtNumber(doing)}</span>` : ''}
     ${overdue > 0 ? `<span class="ms-badge danger" title="已逾期且未完成的关联任务">${icon('alert', 10)}逾期 ${fmtNumber(overdue)}</span>` : ''}
   </span>`;
+}
+
+function checklistEntryHTML(vehicle) {
+  const stats = vehicle.checklistStats || {};
+  const total = num(stats.total);
+  const done = num(stats.done);
+  const rate = clamp(round(num(stats.rate)), 0, 100);
+  const complete = stats.complete === true;
+  const pending = Math.max(0, total - done);
+  const tone = complete ? 'success' : (done > 0 ? 'accent' : 'neutral');
+  return `<div class="ms-check-entry" data-ms-check="${escapeHTML(vehicle.id)}">
+    <div class="ms-check-head">
+      <button type="button" class="btn subtle sm ms-check-open" data-ms-action="open-checklist" data-ms-id="${escapeHTML(vehicle.id)}" aria-haspopup="dialog" title="打开出赛检录清单（勾选直接保存到车辆记录）">
+        ${icon('list', 13)}<span>出赛检录</span><b class="ms-check-count">（${fmtNumber(done)}/${fmtNumber(total)}）</b>
+      </button>
+      <span class="ms-check-state${complete ? ' is-complete' : ''}">${complete ? `${icon('checkCircle', 11)}全部就绪` : (total ? `${icon('clock', 11)}待检 ${fmtNumber(pending)} 项` : `${icon('info', 11)}待补齐`)}</span>
+    </div>
+    <div class="ms-check-bar">${progressHTML(rate, { tone, size: 'thin', label: `${vehicle.name} 出赛检录进度 ${rate}%` })}</div>
+  </div>`;
 }
 
 function statusButtonsHTML(vehicle) {
@@ -534,12 +564,14 @@ function commissionedCardHTML(vehicle) {
       </div>
 
       ${financeHTML(vehicle)}
+      ${checklistEntryHTML(vehicle)}
     </div>
 
     ${logHTML(vehicle)}
 
     <footer class="ms-card-foot">
       <button type="button" class="btn ghost sm" data-ms-action="edit" data-ms-id="${escapeHTML(id)}">${icon('edit', 13)}编辑车辆</button>
+      <button type="button" class="btn subtle sm" data-ms-action="create-maintenance-task" data-ms-id="${escapeHTML(id)}" title="为当前在编车辆创建高优先级维护待办">${icon('wrench', 13)}创建维护待办</button>
       <a class="btn ghost sm ms-card-link" href="${escapeHTML(href)}">${icon('cube', 13)}车辆与 3D${icon('arrowUpRight', 12)}</a>
     </footer>
   </article>`;
@@ -910,6 +942,192 @@ export async function render(root, ctx) {
     });
   };
 
+  const openChecklistModal = async (vehicleId, trigger) => {
+    const id = String(vehicleId || '');
+    const raw = (state.data.vehicles || []).find((item) => String(item?.id) === id);
+    if (!raw) {
+      toast('车辆不存在或已被删除', 'warning');
+      return null;
+    }
+    if (trigger instanceof HTMLElement) {
+      if (trigger.disabled) return null;
+      trigger.disabled = true;
+    }
+    let ensured;
+    try {
+      ensured = await ensurePreMatchChecklist(raw);
+    } catch (error) {
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.disabled = false;
+      toast(error?.message || '补齐出赛检录清单失败，请稍后再试', 'error');
+      return null;
+    }
+    if (trigger instanceof HTMLElement && trigger.isConnected) trigger.disabled = false;
+    const vehicleName = String(raw.name || '未命名车辆');
+    const draft = (Array.isArray(ensured?.checklist) ? ensured.checklist : []).map((item) => ({
+      id: String(item?.id ?? '').trim(),
+      label: String(item?.label ?? '检查项'),
+      group: String(item?.group ?? ''),
+      done: item?.done === true,
+    })).filter((item) => item.id);
+    if (!draft.length) {
+      toast('未找到可用的检录检查项', 'warning');
+      return null;
+    }
+    const groupOrder = ['电控', '机械', '硬件', '算法', '运营'];
+    const groups = [];
+    const groupMap = new Map();
+    for (const item of draft) {
+      const key = item.group || '其他';
+      if (!groupMap.has(key)) {
+        const bucket = { name: key, items: [] };
+        groupMap.set(key, bucket);
+        groups.push(bucket);
+      }
+      groupMap.get(key).items.push(item);
+    }
+    groups.sort((a, b) => {
+      const ia = groupOrder.indexOf(a.name);
+      const ib = groupOrder.indexOf(b.name);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    const statsOf = (list) => safeCall(
+      checklistStats,
+      { total: list.length, done: 0, pending: list.length, rate: 0, complete: false },
+      list,
+    );
+    const initialStats = statsOf(draft);
+    const itemsHTML = groups.map((bucket) => `<div class="ms-check-group">
+      <div class="ms-check-group-title"><span>${escapeHTML(bucket.name)}</span><span>${bucket.items.filter((item) => item.done).length}/${bucket.items.length}</span></div>
+      <div class="ms-check-items">${bucket.items.map((item) => `<label class="ms-check-item${item.done ? ' is-done' : ''}">
+        <input type="checkbox" data-ms-check-input="${escapeHTML(item.id)}"${item.done ? ' checked' : ''}>
+        <span class="ms-check-item-label">${escapeHTML(item.label)}</span>
+      </label>`).join('')}</div>
+    </div>`).join('');
+
+    const body = `<div class="ms-check-modal">
+      <div class="ms-check-summary">
+        <div class="ms-check-summary-main">
+          <span class="ms-check-summary-label">${icon('list', 14)}出赛检录进度</span>
+          <b data-ms-check-count>${initialStats.done}/${initialStats.total}</b>
+          <span class="ms-check-summary-pct" data-ms-check-pct>${initialStats.rate}%</span>
+        </div>
+        <div data-ms-check-progress>${progressHTML(initialStats.rate, { tone: initialStats.complete ? 'success' : 'accent', size: 'thick', label: `${vehicleName} 出赛检录进度 ${initialStats.rate}%` })}</div>
+      </div>
+      <div class="notice accent ms-check-notice">${icon('info', 15)}<div>勾选 / 取消会实时写回 <code>vehicles.checklist[]</code>，随车辆记录同步与备份，不新增额外数据集合。</div></div>
+      <div class="ms-check-groups">${itemsHTML}</div>
+    </div>`;
+
+    const modal = openModal({
+      title: '出赛检录清单',
+      subtitle: `${vehicleName}${raw.code ? ` · ${raw.code}` : ''} · 共 ${draft.length} 项检查`,
+      iconName: 'list',
+      size: 'lg',
+      body,
+      footer: `<button type="button" class="btn primary" data-modal-close>完成</button>`,
+      onMount(el) {
+        let saving = false;
+        let dirty = false;
+        const countEl = el.querySelector('[data-ms-check-count]');
+        const pctEl = el.querySelector('[data-ms-check-pct]');
+        const progressEl = el.querySelector('[data-ms-check-progress]');
+        const paintProgress = () => {
+          const stats = statsOf(draft);
+          if (countEl) countEl.textContent = `${stats.done}/${stats.total}`;
+          if (pctEl) pctEl.textContent = `${stats.rate}%`;
+          if (progressEl) {
+            progressEl.innerHTML = progressHTML(stats.rate, {
+              tone: stats.complete ? 'success' : 'accent',
+              size: 'thick',
+              label: `${vehicleName} 出赛检录进度 ${stats.rate}%`,
+            });
+          }
+        };
+        const persist = async () => {
+          if (saving) { dirty = true; return; }
+          saving = true;
+          try {
+            const latest = (state.data.vehicles || []).find((item) => String(item?.id) === id);
+            if (!latest) throw new Error('车辆不存在或已被删除');
+            const checklist = draft.map((item) => ({
+              id: item.id, label: item.label, group: item.group, done: item.done === true,
+            }));
+            await saveRecord('vehicles', id, { ...latest, checklist });
+          } catch (error) {
+            toast(error?.message || '保存检录清单失败，请稍后再试', 'error');
+          } finally {
+            saving = false;
+            if (dirty) {
+              dirty = false;
+              void persist();
+            }
+          }
+        };
+        el.addEventListener('change', (event) => {
+          const input = event.target;
+          if (!(input instanceof HTMLInputElement) || !input.matches('[data-ms-check-input]')) return;
+          const targetId = input.dataset.msCheckInput || '';
+          const item = draft.find((entry) => entry.id === targetId);
+          if (!item) return;
+          item.done = input.checked;
+          const row = input.closest('.ms-check-item');
+          if (row) row.classList.toggle('is-done', item.done);
+          paintProgress();
+          void persist();
+        });
+      },
+    });
+    return modal;
+  };
+
+  const createMaintenanceTask = async (vehicleId, button) => {
+    const id = String(vehicleId || '');
+    const vehicle = buildModel(ctx).all.find((item) => item.id === id);
+    const latest = (state.data.vehicles || []).find((item) => String(item?.id) === id);
+    if (!vehicle || !latest) {
+      toast('车辆不存在或已被删除', 'warning');
+      return;
+    }
+    if (!vehicle.commissioned) {
+      toast('仅正式在编车辆可创建维护待办', 'warning');
+      return;
+    }
+    const existing = (state.data.tasks || []).find((task) => task
+      && task.source === 'maintenance'
+      && String(task.vehicleId) === id
+      && task.status !== '已完成');
+    if (existing) {
+      toast(`该车辆已有未完成的维护待办：${existing.title || '维护待办'}`, 'info');
+      return;
+    }
+    if (button instanceof HTMLButtonElement) {
+      if (button.disabled) return;
+      button.disabled = true;
+      button.classList.add('is-loading');
+    }
+    const title = `维护待办：${vehicle.name}`;
+    const ownerId = String(vehicle.owner?.id || latest.ownerId || '').trim();
+    try {
+      await createLinkedTask({
+        title,
+        category: '机械',
+        vehicleId: id,
+        ownerId,
+        assigneeIds: ownerId ? [ownerId] : [],
+        priority: '高',
+        description: `由「车辆维护 · 在编管理」创建 · 当前状态：${vehicle.serviceStatus}${vehicle.code ? ` · 车号 ${vehicle.code}` : ''}`,
+        source: 'maintenance',
+        sourceId: id,
+      });
+      toast(`已创建维护待办「${title}」`, 'success');
+    } catch (error) {
+      if (button instanceof HTMLButtonElement && button.isConnected) {
+        button.disabled = false;
+        button.classList.remove('is-loading');
+      }
+      toast(error?.message || '创建维护待办失败，请稍后再试', 'error');
+    }
+  };
+
   const onClick = (event) => {
     const el = event.target instanceof Element
       ? event.target.closest('[data-ms-status-filter], [data-ms-action]')
@@ -963,6 +1181,14 @@ export async function render(root, ctx) {
 
     const id = el.dataset.msId || '';
     if (!id) return;
+    if (action === 'create-maintenance-task') {
+      void createMaintenanceTask(id, el);
+      return;
+    }
+    if (action === 'open-checklist') {
+      void openChecklistModal(id, el);
+      return;
+    }
     if (action === 'edit') {
       openRecordForm('vehicles', { id });
       return;

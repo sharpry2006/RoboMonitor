@@ -17,6 +17,10 @@ import {
   VEHICLE_ICON_OPTIONS,
   VEHICLE_TONE_OPTIONS,
   vehicleVisual,
+  PRE_MATCH_CHECKLIST_TEMPLATE,
+  normalizeChecklist,
+  ensureChecklist,
+  checklistStats,
 } from '../web/js/vehicle-model.js';
 import { ICON_NAMES } from '../web/js/icons.js';
 
@@ -119,6 +123,9 @@ test('normalizePart：默认值、负数、取整、价格两位小数与稳定 
     supplierName: '五金店',
     link: 'https://example.com/p1',
     note: '备用',
+    reimbId: '',
+    txnId: '',
+    purchased: false,
   });
 
   const fallback = normalizePart(null);
@@ -148,6 +155,18 @@ test('normalizePart：默认值、负数、取整、价格两位小数与稳定 
   assert.match(a.id, /^part-/);
   assert.notEqual(a.id, normalizePart({ ...raw, spec: '609' }).id);
   assert.equal(raw.id, undefined);
+
+  const linked = normalizePart({
+    id: 'p-linked', name: '已报销件', qty: 1, unitPrice: 10,
+    reimbId: 'reimb-1', txnId: ' txn-1 ', purchased: true,
+  });
+  assert.equal(linked.reimbId, 'reimb-1');
+  assert.equal(linked.txnId, 'txn-1');
+  assert.equal(linked.purchased, true);
+  const linkedDefaults = normalizePart({ name: '未采购件', purchased: 'yes' });
+  assert.equal(linkedDefaults.reimbId, '');
+  assert.equal(linkedDefaults.txnId, '');
+  assert.equal(linkedDefaults.purchased, false);
 });
 
 test('normalizeVehicleExtended：100% 自动在编与默认字段', () => {
@@ -203,6 +222,7 @@ test('normalizeVehicleExtended：100% 自动在编与默认字段', () => {
   assert.equal(defaulted.commissionedAt, '');
   assert.equal(defaulted.serviceStatus, '');
   assert.deepEqual(defaulted.statusLog, []);
+  assert.deepEqual(defaulted.checklist, []);
 });
 
 test('normalizeVehicleExtended：已 在编不自动撤销，未在编保留合法原状态', () => {
@@ -508,7 +528,7 @@ test('partsSummary：收藏优先、金额降序、名称本地化排序', () =>
   assert.deepEqual(mixed.groups.map((group) => group.name), ['恒信五金', '收藏但未用', '星轨精密']);
 });
 
-test('vehicleFinance：仅统计该车支出、剩余与使用率', () => {
+test('vehicleFinance：仅统计该车支出、剩余与使用率（兼容字段）', () => {
   const vehicle = {
     id: 'veh-1',
     budget: '1000.50',
@@ -529,11 +549,14 @@ test('vehicleFinance：仅统计该车支出、剩余与使用率', () => {
   assert.deepEqual(finance, {
     budget: 1000.5,
     spent: 150.1,
+    pending: 0,
+    used: 150.1,
     partsStandard: 20,
     partsMachined: 30,
     partsTotal: 50,
     committed: 200.1,
-    remaining: 800.4,
+    remaining: 850.4,
+    estimatedRemaining: 800.4,
     usageRate: 20,
   });
 
@@ -554,13 +577,132 @@ test('vehicleFinance：仅统计该车支出、剩余与使用率', () => {
     standardParts: [{ name: '超支件', qty: 1, unitPrice: 150 }],
   }, []);
   assert.equal(over.committed, 150);
-  assert.equal(over.remaining, -50);
+  assert.equal(over.remaining, 100);
+  assert.equal(over.estimatedRemaining, -50);
   assert.equal(over.usageRate, 150);
 
   const zero = vehicleFinance({ id: 'v-zero' }, []);
   assert.equal(zero.budget, 0);
   assert.equal(zero.usageRate, 0);
   assert.equal(zero.remaining, 0);
+  assert.equal(zero.estimatedRemaining, 0);
+});
+
+test('vehicleFinance：在途报销计入 used，已打款/已驳回不计入；已采购/已关联零件不重复估算', () => {
+  const vehicle = {
+    id: 'veh-1',
+    budget: 1000,
+    standardParts: [
+      { id: 'p1', name: '未采购螺栓', qty: 2, unitPrice: 10 },
+      { id: 'p2', name: '已采购轴承', qty: 2, unitPrice: 20, purchased: true },
+      { id: 'p3', name: '报销中电机', qty: 1, unitPrice: 100, reimbId: 'reimb-a' },
+      { id: 'p4', name: '已入账电调', qty: 1, unitPrice: 200, txnId: 'txn-a' },
+    ],
+    machinedParts: [
+      { id: 'p5', name: '未加工支架', qty: 1, unitPrice: 50 },
+    ],
+  };
+  const transactions = [
+    { type: '支出', vehicleId: 'veh-1', amount: 100 },
+    { type: '支出', vehicleId: 'veh-2', amount: 999 },
+    { type: '收入', vehicleId: 'veh-1', amount: 500 },
+  ];
+  const reimbursements = [
+    { id: 'r1', vehicleId: 'veh-1', amount: 100, status: '已批准' },
+    { id: 'r2', vehicleId: 'veh-1', amount: 50, status: '待审核' },
+    { id: 'r3', vehicleId: 'veh-1', amount: 300, status: '已打款' },
+    { id: 'r4', vehicleId: 'veh-1', amount: 70, status: '已驳回' },
+    { id: 'r5', vehicleId: 'veh-2', amount: 400, status: '审核中' },
+    null,
+  ];
+  const fin = vehicleFinance(vehicle, transactions, reimbursements);
+  assert.equal(fin.spent, 100);
+  assert.equal(fin.pending, 150);
+  assert.equal(fin.used, 250);
+  // 仅未采购标准件 (2×10=20) 与未加工支架 (50) 计入采购预估
+  assert.equal(fin.partsStandard, 20);
+  assert.equal(fin.partsMachined, 50);
+  assert.equal(fin.partsTotal, 70);
+  assert.equal(fin.committed, 320);
+  assert.equal(fin.remaining, 750, 'remaining = budget - used');
+  assert.equal(fin.estimatedRemaining, 680, 'estimatedRemaining 扣除未入账采购预估');
+  assert.equal(fin.usageRate, 32);
+
+  // 全部零件已入账后采购预估为 0，不重复计入
+  const allLinked = vehicleFinance({
+    id: 'veh-2',
+    budget: 500,
+    standardParts: [
+      { id: 'x1', qty: 1, unitPrice: 100, purchased: true },
+      { id: 'x2', qty: 1, unitPrice: 200, reimbId: 'r-x' },
+      { id: 'x3', qty: 1, unitPrice: 300, txnId: 't-x' },
+    ],
+  }, [], []);
+  assert.equal(allLinked.partsTotal, 0);
+  assert.equal(allLinked.committed, 0);
+  assert.equal(allLinked.remaining, 500);
+  assert.equal(allLinked.estimatedRemaining, 500);
+  assert.equal(allLinked.usageRate, 0);
+});
+
+test('出赛检录清单：模板 12 项、规范化去重、补齐保留勾选与统计', () => {
+  assert.equal(PRE_MATCH_CHECKLIST_TEMPLATE.length, 12);
+  const ids = PRE_MATCH_CHECKLIST_TEMPLATE.map((item) => item.id);
+  assert.equal(new Set(ids).size, 12);
+  for (const item of PRE_MATCH_CHECKLIST_TEMPLATE) {
+    assert.ok(item.id && item.label && item.group);
+    assert.equal(Object.hasOwn(item, 'done'), false);
+  }
+
+  assert.deepEqual(normalizeChecklist(null), []);
+  assert.deepEqual(normalizeChecklist('bad'), []);
+  const normalized = normalizeChecklist([
+    null,
+    { id: ' a ', label: ' 项A ', group: ' 机械 ', done: true },
+    { id: 'a', label: '重复项A', done: false },
+    { id: 'b', label: '项B', checked: true },
+    { label: '无 id 项' },
+    { foo: 'bar' },
+  ]);
+  assert.equal(normalized.length, 3);
+  assert.deepEqual(normalized[0], { id: 'a', label: '项A', group: '机械', done: true });
+  assert.deepEqual(normalized[1], { id: 'b', label: '项B', group: '', done: true });
+  assert.match(normalized[2].id, /^item-/);
+  assert.equal(normalized[2].done, false);
+
+  const vehicle = {
+    id: 'veh-1',
+    name: '英雄 H1',
+    checklist: [
+      { id: 'battery-ready', done: true },
+      { id: 'custom-item', label: '自定义检查', group: '运营', done: true },
+      { id: 'battery-ready', done: false },
+    ],
+  };
+  const snapshot = JSON.stringify(vehicle);
+  const merged = ensureChecklist(vehicle);
+  assert.equal(JSON.stringify(vehicle), snapshot, 'ensureChecklist 不应修改入参');
+  assert.equal(merged.checklist.length, 13);
+  const battery = merged.checklist.find((item) => item.id === 'battery-ready');
+  assert.equal(battery.done, true);
+  assert.equal(battery.label, PRE_MATCH_CHECKLIST_TEMPLATE[0].label);
+  assert.equal(merged.checklist.filter((item) => item.id === 'battery-ready').length, 1);
+  const custom = merged.checklist.find((item) => item.id === 'custom-item');
+  assert.deepEqual(custom, { id: 'custom-item', label: '自定义检查', group: '运营', done: true });
+  assert.equal(merged.checklist[merged.checklist.length - 1].id, 'custom-item');
+
+  // 已完整包含模板时再次补齐保持稳定
+  const again = ensureChecklist(merged);
+  assert.deepEqual(again.checklist, merged.checklist);
+
+  assert.deepEqual(checklistStats(merged.checklist), {
+    total: 13, done: 2, pending: 11, rate: 15, complete: false,
+  });
+  const allDone = ensureChecklist({ checklist: PRE_MATCH_CHECKLIST_TEMPLATE.map((item) => ({ ...item, done: true })) });
+  assert.deepEqual(checklistStats(allDone.checklist), {
+    total: 12, done: 12, pending: 0, rate: 100, complete: true,
+  });
+  assert.deepEqual(checklistStats([]), { total: 0, done: 0, pending: 0, rate: 0, complete: false });
 });
 
 test('vehicleTaskStats：关联任务、进行中、逾期与完成率', () => {

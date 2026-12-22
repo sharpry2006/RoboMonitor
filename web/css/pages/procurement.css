@@ -455,7 +455,14 @@
 .proc-supplier-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
+}
+
+.proc-reimb-btn {
+  flex: none;
+  white-space: nowrap;
 }
 
 .proc-mfr-link {
@@ -545,6 +552,73 @@
 }
 
 .proc-part-main .proc-part-note {
+  color: var(--text-2);
+}
+
+.proc-part-flags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.proc-part-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.proc-part-flag.is-txn {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.proc-part-flag.is-reimb {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.proc-part-flag.is-bought {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.proc-reimb-vehicle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 9px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--stroke);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.proc-reimb-vehicle b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.proc-reimb-vehicle .icon {
+  color: var(--text-3);
+}
+
+.proc-reimb-notice {
+  align-items: flex-start;
+}
+
+.proc-reimb-notice .proc-reimb-names {
   color: var(--text-2);
 }
 

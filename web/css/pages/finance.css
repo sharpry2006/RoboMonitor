@@ -1208,6 +1208,40 @@
   color: var(--text-3);
 }
 
+.fin-relations {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.fin-relation {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fin-relation .icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.fin-relation.is-sponsor .icon {
+  color: var(--success);
+}
+
+.fin-relation.is-manufacturer .icon {
+  color: var(--violet);
+}
+
 .fin-type {
   display: inline-flex;
   align-items: center;

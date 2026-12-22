@@ -194,7 +194,32 @@ function stayDaysOf(item) {
 
 function reimbHaystack(model, item) {
   const applicant = model.members.get(item.applicantId);
-  return [item.title, item.note, applicant?.name].filter(Boolean).join(' ').toLowerCase();
+  const vehicle = item.vehicleId ? model.vehicles.get(String(item.vehicleId)) : null;
+  const sponsor = item.sponsorId ? model.sponsors.get(String(item.sponsorId)) : null;
+  const manufacturer = item.manufacturerId ? model.manufacturers.get(String(item.manufacturerId)) : null;
+  return [item.title, item.note, applicant?.name, vehicle?.name, sponsor?.name, manufacturer?.name, item.supplierName]
+    .filter(Boolean).join(' ').toLowerCase();
+}
+
+function relationTagsHTML(model, item) {
+  if (!item || typeof item !== 'object') return '';
+  const tags = [];
+  const vehicle = item.vehicleId ? model.vehicles.get(String(item.vehicleId)) : null;
+  if (vehicle) {
+    const name = String(vehicle.name || '未命名车辆');
+    tags.push(`<span class="fin-vehicle" title="关联车辆：${escapeHTML(name)}">${icon('car', 13)}${escapeHTML(name)}</span>`);
+  }
+  const sponsor = item.sponsorId ? model.sponsors.get(String(item.sponsorId)) : null;
+  if (sponsor) {
+    const name = String(sponsor.name || '未命名赞助商');
+    tags.push(`<span class="fin-relation is-sponsor" title="关联赞助商：${escapeHTML(name)}">${icon('handshake', 11)}${escapeHTML(name)}</span>`);
+  }
+  const manufacturer = item.manufacturerId ? model.manufacturers.get(String(item.manufacturerId)) : null;
+  if (manufacturer) {
+    const name = String(manufacturer.name || '未命名加工商');
+    tags.push(`<span class="fin-relation is-manufacturer" title="关联加工商：${escapeHTML(name)}">${icon('factory', 11)}${escapeHTML(name)}</span>`);
+  }
+  return tags.join('');
 }
 
 function filteredReimbursements(model) {
@@ -268,6 +293,8 @@ function getModel(ctx) {
 
   const members = new Map(safeArray(data.members).map((member) => [member.id, member]));
   const vehicles = new Map(safeArray(data.vehicles).map((vehicle) => [vehicle.id, vehicle]));
+  const sponsors = new Map(safeArray(data.sponsors).map((sponsor) => [String(sponsor.id), sponsor]));
+  const manufacturers = new Map(safeArray(data.manufacturers).map((manufacturer) => [String(manufacturer.id), manufacturer]));
   const reimbById = new Map(safeArray(data.reimbursements).map((item) => [item.id, item]));
 
   const catLookup = new Map();
@@ -305,6 +332,8 @@ function getModel(ctx) {
     },
     members,
     vehicles,
+    sponsors,
+    manufacturers,
     reimbById,
     catLookup,
     months,
@@ -708,8 +737,10 @@ function filterTransactions(model) {
     if (query) {
       const handler = model.members.get(txn.handlerId);
       const vehicle = model.vehicles.get(txn.vehicleId);
+      const sponsor = txn.sponsorId ? model.sponsors.get(String(txn.sponsorId)) : null;
+      const manufacturer = txn.manufacturerId ? model.manufacturers.get(String(txn.manufacturerId)) : null;
       const category = model.catLookup.get(txn.budgetId);
-      const haystack = [txn.title, txn.note, handler?.name, vehicle?.name, category?.name]
+      const haystack = [txn.title, txn.note, handler?.name, vehicle?.name, sponsor?.name, manufacturer?.name, category?.name]
         .filter(Boolean).join(' ').toLowerCase();
       if (!haystack.includes(query)) return false;
     }
@@ -731,7 +762,6 @@ function transactionRowHTML(model, txn) {
   const linked = Boolean(rid && model.reimbById.has(rid));
   const isIncome = txn.type === '收入';
   const handler = model.members.get(txn.handlerId);
-  const vehicle = model.vehicles.get(txn.vehicleId);
   const category = model.catLookup.get(txn.budgetId);
   const categoryName = category ? category.name : '未分类';
   const categoryColor = category ? category.color : 'var(--text-3)';
@@ -743,8 +773,9 @@ function transactionRowHTML(model, txn) {
   const handlerHTML = handler?.name
     ? `<span class="fin-person">${avatarHTML(handler.name, { size: 'sm' })}<span>${escapeHTML(handler.name)}</span></span>`
     : '<span class="dim">—</span>';
-  const vehicleHTML = vehicle?.name
-    ? `<span class="fin-vehicle">${icon('car', 13)}${escapeHTML(vehicle.name)}</span>`
+  const relationHTML = relationTagsHTML(model, txn);
+  const relatedHTML = relationHTML
+    ? `<div class="fin-relations">${relationHTML}</div>`
     : '<span class="dim">—</span>';
   const actionsHTML = linked
     ? `<button type="button" class="btn ghost sm fin-view-reimb" data-action="view-reimb" data-id="${escapeHTML(rid)}" title="查看关联的报销单">查看报销${icon('arrowRight', 12)}</button>`
@@ -759,7 +790,7 @@ function transactionRowHTML(model, txn) {
     </td>
     <td><span class="fin-cat-tag"><i style="--cat:${categoryColor}"></i>${escapeHTML(categoryName)}</span></td>
     <td>${handlerHTML}</td>
-    <td>${vehicleHTML}</td>
+    <td>${relatedHTML}</td>
     <td><span class="fin-type ${isIncome ? 'income' : 'expense'}"><i></i>${isIncome ? '收入' : '支出'}</span></td>
     <td class="td-num"><span class="fin-tx-amount ${isIncome ? 'income' : 'expense'}">${isIncome ? '+' : '-'}${money(num(txn.amount))}</span></td>
     <td class="td-actions">${actionsHTML}</td>
@@ -796,7 +827,7 @@ function transactionResultsHTML(model) {
             <th scope="col">事项</th>
             <th scope="col">分类</th>
             <th scope="col">经办人</th>
-            <th scope="col">关联车辆</th>
+            <th scope="col">关联对象</th>
             <th scope="col">类型</th>
             <th scope="col" class="td-num">金额</th>
             <th scope="col" class="td-actions">操作</th>
@@ -917,6 +948,8 @@ function reimbCardHTML(model, item) {
     </div>
     <div class="fin-reimb-tags">
       <span class="fin-cat-tag"><i style="--cat:${categoryColor}"></i>${escapeHTML(categoryName)}</span>
+      ${relationTagsHTML(model, item)}
+      ${String(item.supplierName || '').trim() ? `<span class="fin-relation is-manufacturer" title="供应商 / 加工商">${icon('factory', 11)}${escapeHTML(String(item.supplierName).trim())}</span>` : ''}
       <span class="fin-reimb-invoice">${icon('file', 12)}发票 ${escapeHTML(String(invoiceCount))} 张</span>
       ${stayTag}
       ${item.paidAt ? `<span class="fin-reimb-paid">${icon('checkCircle', 12)}${fmtDate(item.paidAt)} 打款</span>` : ''}
