@@ -103,15 +103,15 @@ test('detectIntent：优先级与自然语言触发词', () => {
 
 test('buildReply：种子数据各意图回复包含关键数值，纯文本且 ≤1800', () => {
   const expectations = {
-    printers: ['【RM 战情台 · 打印机】', '暂无打印机数据', '暂无打印记录'],
-    vehicles: ['【RM 战情台 · 车辆进度】', '英雄 H1', '总进度 75%', '步兵 I1', '82%', '负责人：陈昊', '节点：2027-01-20'],
-    finance: ['【RM 战情台 · 财务】', '预算总额：¥86,000', '已用：¥46,320', '执行率 54%', '机械加工：¥23,950 / ¥26,000（92%，预警）', '待处理报销', '英雄云台 CNC 加急件 ¥1,200（审核中，陈昊）', '赞助到账：¥23,000'],
-    members: ['【RM 战情台 · 队员】', '陈昊', '机械组长', '负载 25%', '沈星', '共 9 人'],
-    projects: ['【RM 战情台 · 额外项目】', '飞镖系统预研', '平均进度 56%', '预算合计 ¥26,500', '已支出 ¥11,300', '负责人：周予安'],
-    sponsors: ['【RM 战情台 · 赞助】', '承诺总额：¥36,000', '已到账：¥27,000', '到账率 75%', '洽谈中：1 家', '星轨精密'],
-    manufacturers: ['【RM 战情台 · 加工商】', '平均评分 4.4', '平均准时率 90%', '累计订单 44 单', '¥61,600', '星轨精密制造'],
-    progress: ['【RM 战情台 · 队伍总览】', 'RM 战情台（2027 赛季）', '总进度：60%', '机械 68%', '已完成 5', '逾期 2', '完成率 25%', '健康度：健康'],
-    help: ['【RM 战情台 · 帮助】', '/rm 进度', '/rm 打印', '/rm 财务'],
+    printers: ['【RoboMonitor · 打印机】', '暂无打印机数据', '暂无打印记录'],
+    vehicles: ['【RoboMonitor · 车辆进度】', '英雄 H1', '总进度 75%', '步兵 I1', '82%', '负责人：陈昊', '节点：2027-01-20'],
+    finance: ['【RoboMonitor · 财务】', '预算总额：¥86,000', '已用：¥46,320', '执行率 54%', '机械加工：¥23,950 / ¥26,000（92%，预警）', '待处理报销', '英雄云台 CNC 加急件 ¥1,200（审核中，陈昊）', '赞助到账：¥23,000'],
+    members: ['【RoboMonitor · 队员】', '陈昊', '机械组长', '负载 25%', '沈星', '共 9 人'],
+    projects: ['【RoboMonitor · 额外项目】', '飞镖系统预研', '平均进度 56%', '预算合计 ¥26,500', '已支出 ¥11,300', '负责人：周予安'],
+    sponsors: ['【RoboMonitor · 赞助】', '承诺总额：¥36,000', '已到账：¥27,000', '到账率 75%', '洽谈中：1 家', '星轨精密'],
+    manufacturers: ['【RoboMonitor · 加工商】', '平均评分 4.4', '平均准时率 90%', '累计订单 44 单', '¥61,600', '星轨精密制造'],
+    progress: ['【RoboMonitor · 队伍总览】', '示例战队（2027 赛季）', '总进度：60%', '机械 68%', '已完成 5', '逾期 2', '完成率 25%', '健康度：健康'],
+    help: ['【RoboMonitor · 帮助】', '/rm 进度', '/rm 打印', '/rm 财务'],
   };
   for (const [text, needles] of Object.entries({
     printers: '/rm 打印', vehicles: '车辆', finance: '财务', members: '队员',
@@ -135,7 +135,7 @@ test('buildReply：空数据集合下所有意图不崩溃、无 undefined/NaN',
     assert.ok(reply.length > 0 && reply.length <= MAX_REPLY_LENGTH);
     assert.equal(reply.includes('undefined'), false, `${intent} 出现 undefined\n${reply}`);
     assert.equal(reply.includes('NaN'), false, `${intent} 出现 NaN\n${reply}`);
-    assert.ok(reply.includes('【RM 战情台'));
+    assert.ok(reply.includes('【RoboMonitor'));
   }
   // 完全缺失字段时的 summary 也可渲染
   const summary = computeSummary({}, { today: '2026-12-20' });
@@ -258,34 +258,34 @@ test('handleOneBotEvent：群聊仅 @ 或 /rm 前缀响应；私聊直接响应�
   );
   assert.equal(res.ok, true);
   assert.equal(res.handled, true);
-  assert.ok(res.reply.includes('【RM 战情台 · 队伍总览】'));
+  assert.ok(res.reply.includes('【RoboMonitor · 队伍总览】'));
   // 群聊 /rm 开头（无需 @）
   res = await handleOneBotEvent(
     { post_type: 'message', message_type: 'group', self_id: 999, group_id: 12345, user_id: 1, raw_message: '/rm 财务' },
     { store },
   );
   assert.equal(res.handled, true);
-  assert.ok(res.reply.includes('【RM 战情台 · 财务】'));
+  assert.ok(res.reply.includes('【RoboMonitor · 财务】'));
   // 群聊 rm 开头
   res = await handleOneBotEvent(
     { post_type: 'message', message_type: 'group', self_id: 999, group_id: 12345, user_id: 1, raw_message: 'rm 车辆' },
     { store },
   );
   assert.equal(res.handled, true);
-  assert.ok(res.reply.includes('【RM 战情台 · 车辆进度】'));
+  assert.ok(res.reply.includes('【RoboMonitor · 车辆进度】'));
   // 私聊直接响应（无需 @ 或 /rm），空文本返回帮助
   res = await handleOneBotEvent(
     { post_type: 'message', message_type: 'private', self_id: 999, user_id: 555, raw_message: '打印' },
     { store },
   );
   assert.equal(res.handled, true);
-  assert.ok(res.reply.includes('【RM 战情台 · 打印机】'));
+  assert.ok(res.reply.includes('【RoboMonitor · 打印机】'));
   res = await handleOneBotEvent(
     { post_type: 'message', message_type: 'private', self_id: 999, user_id: 555, raw_message: '' },
     { store },
   );
   assert.equal(res.handled, true);
-  assert.ok(res.reply.includes('【RM 战情台 · 帮助】'));
+  assert.ok(res.reply.includes('【RoboMonitor · 帮助】'));
   // 其他消息类型（如 discuss）不处理
   res = await handleOneBotEvent(
     { post_type: 'message', message_type: 'discuss', self_id: 999, raw_message: '/rm 打印' },
@@ -337,7 +337,7 @@ test('handleOneBotEvent：调用 OneBot HTTP API 发送群聊/私聊消息，携
   assert.equal(calls.length, 2);
   assert.equal(calls[1].url, 'http://127.0.0.1:3001/send_private_msg');
   assert.deepEqual(calls[1].body, { user_id: 555, message: res.reply });
-  assert.ok(res.reply.includes('【RM 战情台 · 赞助】'));
+  assert.ok(res.reply.includes('【RoboMonitor · 赞助】'));
 
   // 未配置令牌 → 不带 Authorization
   calls.length = 0;
@@ -355,7 +355,7 @@ test('handleOneBotEvent：调用 OneBot HTTP API 发送群聊/私聊消息，携
     { config: {}, store, fetchImpl: async () => { called += 1; return { ok: true }; }, logger },
   );
   assert.equal(res.handled, true);
-  assert.ok(res.reply.includes('【RM 战情台 · 额外项目】'));
+  assert.ok(res.reply.includes('【RoboMonitor · 额外项目】'));
   assert.equal(called, 0);
 
   // 发送失败：不抛异常，仍返回回复，记录 WARN
@@ -373,7 +373,7 @@ test('handleOneBotEvent：调用 OneBot HTTP API 发送群聊/私聊消息，携
   );
   assert.equal(res.ok, true);
   assert.equal(res.handled, true);
-  assert.ok(res.reply.includes('【RM 战情台 · 打印机】'));
+  assert.ok(res.reply.includes('【RoboMonitor · 打印机】'));
   assert.ok(failLogger.lines.some((l) => l.includes('[WARN]') && l.includes('OneBot 发送失败')));
   assert.equal(failLogger.lines.join('\n').includes('ob-secret-token'), false);
 

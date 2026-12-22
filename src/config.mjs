@@ -367,7 +367,7 @@ export function loadConfig({ argv = process.argv.slice(2), env = process.env, cw
   };
 }
 
-export const HELP_TEXT = `RoboMaster Monitor ${VERSION}
+export const HELP_TEXT = `RoboMonitor ${VERSION}
 
 用法：
   node src/server.mjs [--mode=local|server] [--port=8787] [--host=127.0.0.1]

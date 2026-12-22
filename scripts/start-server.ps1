@@ -1,5 +1,5 @@
 ﻿<#
-  RM 战情台 · 同步服务模式（无界面，不托管前端）
+  RoboMonitor · 同步服务模式（无界面，不托管前端）
   生产环境推荐使用 Docker Compose；此脚本适合在 Windows 上快速试跑。
   示例：
     $env:RM_SYNC_TOKEN = '请替换为长随机令牌'
@@ -33,7 +33,7 @@ if (-not $cmd) {
 }
 
 Write-Host ''
-Write-Host '  RM 战情台 · 同步服务（无界面）' -ForegroundColor Cyan
+Write-Host '  RoboMonitor · 同步服务（无界面）' -ForegroundColor Cyan
 Write-Host "  监听地址  http://${BindHost}:$Port" -ForegroundColor White
 Write-Host '  本服务只提供同步、数据更新与备份；前端与 3D 渲染仍在本地运行。' -ForegroundColor DarkGray
 Write-Host ''

@@ -280,7 +280,7 @@ export function openReportModal(state) {
     onMount(el) {
       el.querySelector('[data-aa-copy-report]')?.addEventListener('click', () => { void copyText(markdown, '已复制队伍战报 Markdown'); });
       el.querySelector('[data-aa-download-report]')?.addEventListener('click', () => {
-        const ok = downloadTextFile(`RM战情台-队伍战报-${stamp}.md`, markdown, 'text/markdown;charset=utf-8');
+        const ok = downloadTextFile(`RoboMonitor-队伍战报-${stamp}.md`, markdown, 'text/markdown;charset=utf-8');
         if (ok) toast('已下载队伍战报 Markdown', 'success');
       });
     },

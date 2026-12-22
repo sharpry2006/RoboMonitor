@@ -10,7 +10,7 @@ export const MAX_WIDGETS_PER_PRESET = 40;
 export const MAX_LAYOUT_BYTES = 32768;
 
 export const WIDGET_TYPES = Object.freeze({
-  native: { label: '内置业务卡片', desc: '原有战情台核心业务模块', icon: 'dashboard', defaultSpan: 4 },
+  native: { label: '内置业务卡片', desc: 'RoboMonitor 核心业务模块', icon: 'dashboard', defaultSpan: 4 },
   kpi: { label: '关键指标卡', desc: '单个核心数字 + 快捷跳转', icon: 'target', defaultSpan: 3 },
   donut: { label: '环形图', desc: '占比构成 + 中心汇总值', icon: 'pieChart', defaultSpan: 4 },
   pie: { label: '饼图', desc: '实心扇区占比 + 扁平图例', icon: 'pieChart', defaultSpan: 4 },
@@ -78,14 +78,6 @@ export const SOURCE_REGISTRY = Object.freeze({
   ],
 });
 
-function defaultTodoItems() {
-  return [
-    { text: '核对本周在途报销与发票', due: '今天', done: false },
-    { text: '检查英雄与哨兵联调任务', due: '本周', done: false },
-    { text: '确认 CNC 加工交期与验收', due: '待定', done: false },
-  ];
-}
-
 export function createDefaultLayout() {
   return {
     version: 1,
@@ -98,18 +90,10 @@ export function createDefaultLayout() {
         widgets: [
           { id: 'cap-overview', type: 'native', key: 'overview', title: '队伍总进度', span: 12, visible: true, options: {} },
           { id: 'cap-radar', type: 'radar', source: 'teamGroups', title: '队伍五维雷达', span: 4, visible: true, custom: true, options: { target: 85 } },
-          { id: 'cap-task-donut', type: 'donut', source: 'taskStatus', title: '任务状态分布', span: 4, visible: true, custom: true, options: {} },
-          { id: 'cap-budget-pie', type: 'pie', source: 'budgetCats', title: '预算分类构成', span: 4, visible: true, custom: true, options: {} },
           { id: 'cap-vehicles', type: 'native', key: 'vehicles', title: '车辆总进度', span: 5, visible: true, options: {} },
-          { id: 'cap-tx', type: 'native', key: 'transactions', title: '最新流水', span: 4, visible: true, options: {} },
           { id: 'cap-budget', type: 'native', key: 'budgetRing', title: '预算检测', span: 3, visible: true, options: {} },
-          { id: 'cap-tasks', type: 'native', key: 'tasks', title: '任务脉冲', span: 4, visible: true, options: {} },
-          { id: 'cap-members', type: 'native', key: 'members', title: '队员进度', span: 4, visible: true, options: {} },
-          { id: 'cap-todo', type: 'todo', source: 'manual', title: '本周备赛待办', span: 4, visible: true, custom: true, options: { items: defaultTodoItems() } },
-          { id: 'cap-projects', type: 'native', key: 'projects', title: '额外项目进度', span: 4, visible: true, options: {} },
-          { id: 'cap-reimb', type: 'native', key: 'reimbursements', title: '报销进度', span: 4, visible: true, options: {} },
-          { id: 'cap-mfr', type: 'native', key: 'manufacturers', title: '加工商汇总', span: 4, visible: true, options: {} },
-          { id: 'cap-spo', type: 'native', key: 'sponsors', title: '赞助商汇总', span: 5, visible: true, options: {} },
+          { id: 'cap-tasks', type: 'native', key: 'tasks', title: '任务脉冲', span: 6, visible: true, options: {} },
+          { id: 'cap-tx', type: 'native', key: 'transactions', title: '最新流水', span: 6, visible: true, options: {} },
           { id: 'cap-printers', type: 'native', key: 'printers', title: '打印机状态', span: 12, visible: true, options: {} },
         ],
       },

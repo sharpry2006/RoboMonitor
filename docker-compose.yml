@@ -1,4 +1,4 @@
-# RoboMaster Monitor · 同步服务（无界面 server 模式）
+# RoboMonitor · 同步服务（无界面 server 模式）
 # 使用方式：
 #   cp .env.example .env   # 至少填写 RM_SYNC_TOKEN
 #   docker compose up -d --build
@@ -6,7 +6,7 @@
 services:
   rm-sync:
     build: .
-    image: robomaster-monitor-sync:1.0.0
+    image: robomonitor-sync:1.0.0
     container_name: rm-sync
     restart: unless-stopped
     ports:

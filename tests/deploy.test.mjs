@@ -11,7 +11,8 @@ test('package.json：ESM、Node 24+、零 npm 依赖、node --test', () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.private, true);
-  assert.equal(pkg.name, 'robomaster-monitor');
+  assert.equal(pkg.name, 'robomonitor');
+  assert.match(pkg.description, /^RoboMonitor · /);
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   assert.ok(pkg.engines && /24/.test(String(pkg.engines.node)), 'engines.node 应要求 Node 24+');
   assert.equal(pkg.dependencies, undefined);
@@ -79,6 +80,7 @@ test('Dockerfile：node:24-alpine、server 模式环境变量、非 root、健�
 test('docker-compose.yml：rm-sync 服务、必填令牌、端口映射、命名卷、内存限制、健康检查', () => {
   const text = read('docker-compose.yml');
   assert.match(text, /^\s{2}rm-sync:\s*$/m);
+  assert.match(text, /image:\s*robomonitor-sync:1\.0\.0/);
   assert.match(text, /build:\s*\./);
   assert.match(text, /restart:\s*unless-stopped/);
   assert.match(text, /\$\{RM_PORT:-8787\}:8787/);
@@ -124,14 +126,14 @@ test('.dockerignore / .gitignore：排除项符合契约', () => {
   assert.equal(docker.includes('Dockerfile'), false, 'Dockerfile 不应被 dockerignore');
 
   const git = read('.gitignore').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-  for (const expected of ['data/', 'backups/', 'node_modules/', '.env', '*.log', 'screenshots/']) {
+  for (const expected of ['data/', 'backups/', 'node_modules/', '.env', '*.log', '/screenshots/', '!docs/screenshots/']) {
     assert.ok(git.includes(expected), `.gitignore 应包含 ${expected}`);
   }
   assert.equal(git.includes('web/'), false, 'web/ 是前端源码，不应被忽略');
   assert.equal(git.includes('docs/'), false, 'docs/ 不应整体忽略');
-  // 根目录 screenshots/ 忽略，docs/screenshots 可用（没有否定 docs/screenshots 的需求）
-  assert.equal(git.some((l) => l === 'screenshots/' || l === 'screenshots'), true);
-  assert.equal(git.includes('docs/screenshots/'), false);
+  // 根目录 /screenshots/ 锚定忽略；docs/screenshots 通过否定规则保留
+  assert.equal(git.some((l) => l === '/screenshots/'), true);
+  assert.equal(git.some((l) => l === '!docs/screenshots/'), true);
 });
 
 test('docs/API.md：覆盖全部接口、鉴权与实现说明，且无真实密钥', () => {

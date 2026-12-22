@@ -2742,7 +2742,7 @@ export async function render(root, ctx) {
         const date = todayISO().replaceAll('-', '');
         const filename = `rm-vault-export-${date}.md`;
         const sections = list.map((file) => `# 文件: ${file.path}\n\n${file.content.replace(/\s+$/, '')}`).join('\n\n---\n\n');
-        const text = `# RM 战情台 · Vault 导出归档\n\n> 导出日期：${todayISO()} · 文件数：${list.length} · 合并为单文件保存；可按「# 文件: 路径」拆分或直接留档。\n\n---\n\n${sections}\n`;
+        const text = `# RoboMonitor · Vault 导出归档\n\n> 导出日期：${todayISO()} · 文件数：${list.length} · 合并为单文件保存；可按「# 文件: 路径」拆分或直接留档。\n\n---\n\n${sections}\n`;
         downloadText(filename, text, 'text/markdown;charset=utf-8');
         toast(`文件较多（${list.length} 个），已合并导出为 ${filename}`, 'success', { duration: 6000 });
       } else {

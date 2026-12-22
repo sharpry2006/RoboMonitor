@@ -300,15 +300,15 @@ function brandHTML(mode) {
       { icon: 'users', title: '按组别协作', text: '机械、电控、算法、硬件、运营' },
       { icon: 'sparkles', title: '个性化页面', text: '进度、任务与页面配置按人按角色各就各位' },
     ];
-  return `<aside class="auth-brand" aria-label="RM 战情台">
+  return `<aside class="auth-brand" aria-label="RoboMonitor">
     <div class="auth-brand-top">
       <span class="auth-brand-logo">
         <img src="/assets/logo.svg" alt="" width="38" height="38">
         <span class="auth-brand-logo-fallback" hidden>${icon('shield', 22)}</span>
       </span>
       <div class="auth-brand-id">
-        <div class="auth-brand-eyebrow">ROBOMASTER · PROGRESS HUB</div>
-        <h1 class="auth-brand-name">RM 战情台</h1>
+        <div class="auth-brand-eyebrow">ROBOMASTER · ROBOMONITOR</div>
+        <h1 class="auth-brand-name">RoboMonitor</h1>
       </div>
     </div>
     <div class="auth-brand-copy">
@@ -332,7 +332,7 @@ function renderAuthLoading(container) {
           <img src="/assets/logo.svg" alt="" width="44" height="44">
           <span class="auth-brand-logo-fallback" hidden>${icon('shield', 24)}</span>
         </span>
-        <div class="auth-loading-title">RM 战情台</div>
+        <div class="auth-loading-title">RoboMonitor</div>
         <div class="auth-loading"><span class="auth-spinner" aria-hidden="true"></span><span>正在检查登录状态…</span></div>
       </section>
     </div>
@@ -347,7 +347,7 @@ function renderAuthLoadError(container, error, retry) {
         <span class="auth-single-glyph is-danger">${icon('alert', 22)}</span>
         <h1 class="auth-single-title">无法获取登录状态</h1>
         <div class="auth-error" role="alert">${escapeHTML(errorMessage(error, '无法获取登录状态，请确认本地服务正在运行'))}</div>
-        <p class="auth-single-text">请确认 RM 战情台服务已启动，然后重新加载。</p>
+        <p class="auth-single-text">请确认 RoboMonitor 服务已启动，然后重新加载。</p>
         <button type="button" class="btn primary lg auth-submit" data-auth-retry>${icon('refresh', 16)}<span>重新加载</span></button>
       </section>
     </div>
@@ -370,7 +370,7 @@ function renderSignedInScreen(container, status, ctx) {
           <div class="auth-single-handle">@${escapeHTML(user.username || '')}</div>
         </div>
         <div class="auth-single-badges">${roleBadgeHTML(user.role, status.roleLabels, { withGroup: true, group: user.group })}</div>
-        <button type="button" class="btn primary lg auth-submit" data-auth-continue>${icon('arrowRight', 16)}<span>进入战情台</span></button>
+        <button type="button" class="btn primary lg auth-submit" data-auth-continue>${icon('arrowRight', 16)}<span>进入 RoboMonitor</span></button>
       </section>
     </div>
   </div>`;
@@ -389,8 +389,8 @@ function renderNoAuthScreen(container, status, ctx) {
       <section class="auth-card auth-card-center">
         <span class="auth-single-glyph">${icon('shield', 22)}</span>
         <h1 class="auth-single-title">未启用登录保护</h1>
-        <p class="auth-single-text">当前服务端未开启账号验证，可直接进入 RM 战情台。如需启用，请在服务端配置中开启登录验证后刷新页面。</p>
-        <button type="button" class="btn primary lg auth-submit" data-auth-continue>${icon('arrowRight', 16)}<span>进入战情台</span></button>
+        <p class="auth-single-text">当前服务端未开启账号验证，可直接进入 RoboMonitor。如需启用，请在服务端配置中开启登录验证后刷新页面。</p>
+        <button type="button" class="btn primary lg auth-submit" data-auth-continue>${icon('arrowRight', 16)}<span>进入 RoboMonitor</span></button>
       </section>
     </div>
   </div>`;
@@ -412,7 +412,7 @@ function renderLoginScreen(container, status, ctx) {
           <span class="auth-card-glyph">${icon('lock', 18)}</span>
           <div class="auth-card-head-text">
             <h2 class="auth-card-title" id="auth-card-title">登录</h2>
-            <p class="auth-card-sub">使用战队账号进入 RM 战情台</p>
+            <p class="auth-card-sub">使用战队账号进入 RoboMonitor</p>
           </div>
         </header>
         <form class="auth-form" id="auth-login-form" novalidate>
@@ -1071,7 +1071,7 @@ function openUserEditModal(ctx) {
 
   const modal = openModal({
     title: isEdit ? '编辑用户' : '新增用户',
-    subtitle: isEdit ? `修改 @${username || 'user'} 的资料、角色与登录密码` : '创建一个新的战情台登录账号',
+    subtitle: isEdit ? `修改 @${username || 'user'} 的资料、角色与登录密码` : '创建一个新的 RoboMonitor 登录账号',
     iconName: isEdit ? 'edit' : 'plus',
     className: 'auth-user-edit-modal',
     body: `<form class="auth-form auth-user-form" id="${prefix}-form" novalidate>

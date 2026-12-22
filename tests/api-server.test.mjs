@@ -57,6 +57,7 @@ test('server API：仅 JSON 服务说明与接口，不托管 web/、不写种�
     assert.equal(res.json.syncConfigured, true);
     assert.equal(res.json.backupLastAt, null);
     assert.equal(res.json.service, 'robo-master-monitor');
+    assert.equal(res.json.brand, 'RoboMonitor');
     assert.equal(typeof res.json.uptimeSec, 'number');
 
     // 不托管静态文件：即使 web/ 存在也 404/405；未知路径 404 JSON
@@ -157,7 +158,7 @@ test('server API：鉴权矩阵（同步令牌 / bot 令牌 / OneBot webhook 令
     res = await httpJson(ctx.base, 'POST', '/api/bot/query', { body: { text: '/rm 进度' }, token: 'bot-secret-token' });
     assert.equal(res.status, 200);
     assert.equal(res.json.intent, 'progress');
-    assert.ok(res.json.reply.includes('【RM 战情台 · 队伍总览】'));
+    assert.ok(res.json.reply.includes('【RoboMonitor · 队伍总览】'));
     assert.equal(res.json.reply.includes('undefined'), false);
 
     // /api/bot/onebot：使用 RM_ONEBOT_WEBHOOK_TOKEN（独立令牌）
@@ -171,7 +172,7 @@ test('server API：鉴权矩阵（同步令牌 / bot 令牌 / OneBot webhook 令
     res = await httpJson(ctx.base, 'POST', '/api/bot/onebot', { body: onebotBody, token: 'hook-secret-token' });
     assert.equal(res.status, 200);
     assert.equal(res.json.handled, true);
-    assert.ok(res.json.reply.includes('【RM 战情台 · 帮助】'));
+    assert.ok(res.json.reply.includes('【RoboMonitor · 帮助】'));
   } finally {
     await ctx.app.close();
     cleanDir(ctx.dir);

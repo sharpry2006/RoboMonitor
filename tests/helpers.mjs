@@ -59,7 +59,7 @@ export function createWebFixture(rootDir) {
   writeFileSync(path.join(webDir, 'js', 'app.js'), `export const boot = true;\n${'// padding line for gzip threshold\n'.repeat(80)}`);
   writeFileSync(path.join(webDir, 'assets', 'favicon.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>');
   writeFileSync(path.join(webDir, 'assets', 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]));
-  writeFileSync(path.join(webDir, 'manifest.webmanifest'), JSON.stringify({ name: 'RM 战情台', short_name: 'RM', start_url: '/', display: 'standalone' }));
+  writeFileSync(path.join(webDir, 'manifest.webmanifest'), JSON.stringify({ name: 'RoboMonitor', short_name: 'RM', start_url: '/', display: 'standalone' }));
   return webDir;
 }
 

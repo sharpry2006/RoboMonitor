@@ -1,5 +1,5 @@
 /**
- * 设置 · RoboMaster Monitor
+ * 设置 · RoboMonitor
  * ---------------------------------------------------------------------------
  * 本地设置（localSettings）只保存在这台电脑，不进入同步集合与 /api/export。
  * 队伍信息（settings/team）是业务记录，通过 forms.openRecordForm 编辑并参与同步。
@@ -20,7 +20,7 @@ import {
   writeDashboardCache,
 } from '../dashboard-layout.js';
 import {
-  clamp, escapeHTML, fmtDateTime, fmtTime, formatBytes, num, relativeTime, uid,
+  COLLECTIONS, clamp, escapeHTML, fmtDateTime, fmtTime, formatBytes, isAdminUser, num, relativeTime, uid,
 } from '../utils.js';
 
 /* --------------------------------------------------------------------------
@@ -79,7 +79,7 @@ const COMPOSE_SNIPPET = [
   'docker compose logs -f rm-sync',
 ].join('\n');
 const SERVER_CONFIG_SNIPPET = [
-  '# RoboMaster Monitor · server 模式配置示例（占位令牌，请替换为足够长的随机字符串）',
+  '# RoboMonitor · server 模式配置示例（占位令牌，请替换为足够长的随机字符串）',
   '',
   '# 方式一：Node 直接运行（默认监听 0.0.0.0:8787，不托管前端界面）',
   'RM_SYNC_TOKEN=<你的同步令牌> node src/server.mjs --mode=server',
@@ -123,8 +123,10 @@ const ui = {
   search: '',                // settings section search query
   saved: {},                 // key -> { message, tone, at } inline save status
   dashboardBusy: false,
+  recoveryBusy: false,
 };
 let liveRoot = null;
+let liveCtx = null;
 let backupsSeq = 0;
 
 /* --------------------------------------------------------------------------
@@ -999,11 +1001,46 @@ function botSectionHTML(ctx) {
   </section>`;
 }
 
-function backupRowHTML(item, index) {
+const COLLECTION_LABELS = {
+  settings: '队伍与设置',
+  vehicles: '车辆',
+  tasks: '任务',
+  members: '队员',
+  budgets: '预算',
+  transactions: '流水',
+  reimbursements: '报销',
+  projects: '额外项目',
+  manufacturers: '加工商',
+  sponsors: '赞助商',
+  printJobs: '打印任务',
+  printers: '打印机',
+};
+
+function currentUserOf(ctx = liveCtx) {
+  return ctx?.state?.user || ctx?.user || null;
+}
+
+function dataAdminAllowed(ctx = liveCtx) {
+  return isAdminUser(currentUserOf(ctx));
+}
+
+function backupFileFromResponse(res) {
+  if (!res || typeof res !== 'object') return '';
+  const backup = res.backup;
+  if (typeof backup === 'string') return backup;
+  if (backup && typeof backup === 'object' && typeof backup.file === 'string') return backup.file;
+  if (typeof res.backupFile === 'string') return res.backupFile;
+  return '';
+}
+
+function backupRowHTML(item, index, admin = dataAdminAllowed()) {
   const file = String(item?.file ?? '');
   const safe = /^rmmonitor-\d{8}-\d{6}(-\d+)?\.sqlite$/.test(file);
   const bytes = Number(item?.bytes) || 0;
   const created = item?.createdAt || null;
+  const restore = safe
+    ? `<button type="button" class="btn subtle sm set-backup-restore" data-backup-restore="${escapeHTML(file)}" ${admin ? '' : 'disabled'} title="${admin ? '从此快照恢复数据库（恢复前会自动备份当前库）' : '仅管理员可操作'}">${icon('rotate', 13)}恢复</button>`
+    : '';
   const download = safe
     ? `<a class="btn subtle sm set-backup-dl" href="/api/backups/${encodeURIComponent(file)}" download="${escapeHTML(file)}" title="下载 ${escapeHTML(file)}">${icon('download', 13)}下载</a>`
     : '<span class="badge warning">文件名异常</span>';
@@ -1013,11 +1050,11 @@ function backupRowHTML(item, index) {
       <div class="set-backup-name"><code class="mono" title="${escapeHTML(file)}">${escapeHTML(file || '未命名备份')}</code>${index === 0 ? '<span class="badge accent sm">最新</span>' : ''}</div>
       <div class="set-backup-sub">${icon('clock', 12)}<span>${created ? `${escapeHTML(fmtDateTime(created, { year: true }))} · ${escapeHTML(relativeTime(created))}` : '时间未知'}</span><span class="set-backup-dot">·</span><span>${escapeHTML(formatBytes(bytes))}</span></div>
     </div>
-    ${download}
+    <div class="set-backup-row-actions">${restore}${download}</div>
   </div>`;
 }
 
-function backupsBodyHTML() {
+function backupsBodyHTML(admin = dataAdminAllowed()) {
   const list = ui.backups;
   const error = ui.backupsError;
   const loading = ui.backupsLoading;
@@ -1034,21 +1071,59 @@ function backupsBodyHTML() {
   if (!list.length) {
     return `${errorNotice}<div class="set-backup-empty">${emptyHTML({ iconName: 'database', title: '还没有本地备份', text: '点击“立即备份”创建第一份 SQLite 快照；之后会按 RM_BACKUP_INTERVAL_MIN 自动备份。' })}</div>`;
   }
-  const rows = list.map((item, index) => backupRowHTML(item, index)).join('');
+  const rows = list.map((item, index) => backupRowHTML(item, index, admin)).join('');
   return `${errorNotice}<div class="set-backup-list" role="list">${rows}</div><div class="set-backup-count">共 <strong>${list.length}</strong> 份备份 · 按时间倒序 · 数据来自 <code>GET /api/backups</code>${loading ? ' · 正在刷新…' : ''}</div>`;
+}
+
+function dataInitCardHTML(admin) {
+  return `<div class="card set-init-card">
+    <div class="set-card-pad">
+      <div class="card-head">
+        <div>
+          <div class="card-title">${icon('flag', 16)}正式开赛 · 数据初始化与恢复</div>
+          <div class="card-sub">一键清空示例数据并写入开赛队伍信息，或从「导出 JSON」文件恢复业务数据；破坏性操作前会自动生成备份文件，管理员账号与本地设置始终保留。</div>
+        </div>
+        <span class="badge ${admin ? 'accent' : 'warning'}">${icon('shield', 11)}${admin ? '管理员操作' : '仅管理员可操作'}</span>
+      </div>
+      ${admin ? '' : `<div class="notice warning set-init-denied">${icon('lock', 15)}<div><strong>仅管理员可操作</strong><div class="dim tiny">当前账号无权执行数据初始化与恢复，以下按钮已禁用。</div></div></div>`}
+      <div class="set-init-grid">
+        <div class="set-init-item">
+          <div class="set-init-head">
+            <span class="set-init-ico danger">${icon('trash', 18)}</span>
+            <div class="set-init-main">
+              <div class="set-init-title">一键清空示例数据</div>
+              <div class="set-init-sub">清除首次初始化的演示记录并填写队伍信息（队名 / 赛季 / 目标 / 比赛结束日期）；默认保留真实记录，也可输入 CLEAR_ALL 清空全部业务数据。</div>
+            </div>
+          </div>
+          <button type="button" class="btn subtle set-init-btn" data-data-clear-seed ${admin ? '' : 'disabled'} title="${admin ? '清空示例数据并写入正式开赛信息' : '仅管理员可操作'}">${icon('rotate', 14)}一键清空示例数据</button>
+        </div>
+        <div class="set-init-item">
+          <div class="set-init-head">
+            <span class="set-init-ico accent">${icon('upload', 18)}</span>
+            <div class="set-init-main">
+              <div class="set-init-title">导入 JSON 恢复</div>
+              <div class="set-init-sub">选择本地 .json 文件（兼容「导出 JSON」格式），先校验并预览各业务集合条数，再选择合并导入或覆盖恢复。</div>
+            </div>
+          </div>
+          <button type="button" class="btn subtle set-init-btn" data-data-import-json ${admin ? '' : 'disabled'} title="${admin ? '从导出的 JSON 文件恢复业务数据' : '仅管理员可操作'}">${icon('upload', 14)}导入 JSON 恢复</button>
+        </div>
+      </div>
+    </div>
+  </div>`;
 }
 
 function backupSectionHTML(ctx) {
   const backups = ctx.status?.backups || {};
   const dir = String(backups.dir || '');
+  const admin = dataAdminAllowed(ctx);
   return `<section class="set-sec" id="set-backup" data-set-section="set-backup">
-    ${sectionHeadHTML('database', '数据备份与导出', 'SQLite 快照与全量业务 JSON 导出；备份只保存在本机数据目录，不包含本地设置、令牌与路径。', `<span class="badge neutral">${icon('shield', 11)}本地数据</span>`)}
+    ${sectionHeadHTML('database', '数据备份与导出', 'SQLite 快照与全量业务 JSON 导出 / 导入恢复；备份只保存在本机数据目录，不包含本地设置、令牌与路径。', `<span class="badge neutral">${icon('shield', 11)}本地数据</span>`)}
     <div class="card set-backup-card">
       <div class="set-card-pad">
         <div class="card-head">
           <div>
             <div class="card-title">${icon('hardDrive', 16)}本地 SQLite 备份</div>
-            <div class="card-sub">“立即备份”生成一份当前数据库的一致性快照（VACUUM INTO），包含同步游标等运行元数据，适合整库恢复。</div>
+            <div class="card-sub">“立即备份”生成一份当前数据库的一致性快照（VACUUM INTO），包含同步游标等运行元数据；任意快照可在下方列表点击“恢复”整库回滚（恢复前自动备份当前库）。</div>
           </div>
           <div class="btn-group set-backup-actions">
             <button type="button" class="btn subtle" data-backups-refresh title="重新读取备份列表">${icon('refresh', 14)}刷新列表</button>
@@ -1061,9 +1136,10 @@ function backupSectionHTML(ctx) {
           <div class="set-backup-policy">${icon('clock', 14)}<span>自动备份：<code>RM_BACKUP_INTERVAL_MIN</code>（默认 720 分钟，0 禁用）· 保留 <code>RM_BACKUP_KEEP</code>（默认 14 份，超出后清理最旧）</span></div>
         </div>
       </div>
-      <div class="set-backup-body" data-backups-body>${backupsBodyHTML()}</div>
+      <div class="set-backup-body" data-backups-body>${backupsBodyHTML(admin)}</div>
     </div>
-    <div class="notice set-backup-note">${icon('info', 15)}<div><strong>导出与备份的区别：</strong>“导出 JSON”下载 12 个业务集合的纯数据，不含本地设置与令牌，适合留档或迁移；“立即备份”生成完整 SQLite 快照，适合整库恢复。自动备份由 local / server 服务进程按计划执行。</div></div>
+    ${dataInitCardHTML(admin)}
+    <div class="notice set-backup-note">${icon('info', 15)}<div><strong>导出与备份的区别：</strong>“导出 JSON”下载 12 个业务集合的纯数据，不含本地设置与令牌，可通过“导入 JSON 恢复”合并或覆盖恢复；“立即备份”生成完整 SQLite 快照，可在备份列表点击“恢复”整库回滚。需要干净重来时直接使用“一键清空示例数据”，无需手动停服或删除数据库文件。自动备份由 local / server 服务进程按计划执行。</div></div>
   </section>`;
 }
 
@@ -1787,7 +1863,7 @@ async function runBotQuery() {
     ui.bot.intent = typeof res?.intent === 'string' ? res.intent : '';
     ui.bot.at = new Date().toISOString();
   } catch (error) {
-    ui.bot.error = error?.message || '无法连接本地机器人接口，请确认 RM 战情台服务正在运行';
+    ui.bot.error = error?.message || '无法连接本地机器人接口，请确认 RoboMonitor 服务正在运行';
     ui.bot.reply = '';
     ui.bot.intent = '';
     ui.bot.at = null;
@@ -2092,6 +2168,546 @@ docker compose up -d --build</pre>
 }
 
 /* --------------------------------------------------------------------------
+   Data initialization & recovery (clear seed / import JSON / backup restore)
+   -------------------------------------------------------------------------- */
+
+const CLEAR_SEED_MAX_LEN = { teamName: 200, season: 200, goal: 500 };
+const IMPORT_FILE_MAX_BYTES = 4 * 1024 * 1024 - 64 * 1024;
+
+function isPlainJsonObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validateExportJson(raw) {
+  if (!isPlainJsonObject(raw)) throw new Error('JSON 根节点必须是对象，请选择由「导出 JSON」生成的文件。');
+  if (!isPlainJsonObject(raw.collections)) {
+    throw new Error('缺少 collections 对象：请选择由「导出 JSON」（GET /api/export）生成的文件。');
+  }
+  const collections = {};
+  const counts = {};
+  let total = 0;
+  for (const key of Object.keys(raw.collections)) {
+    if (!COLLECTIONS.includes(key)) {
+      throw new Error(`collections 包含未知集合：${key}。`);
+    }
+    const list = raw.collections[key];
+    if (!Array.isArray(list)) throw new Error(`collections.${key} 必须是数组。`);
+    for (let i = 0; i < list.length; i += 1) {
+      const record = list[i];
+      if (!isPlainJsonObject(record)) throw new Error(`collections.${key} 第 ${i + 1} 条记录必须是 JSON 对象。`);
+      if (typeof record.id !== 'string' || record.id.trim() === '') throw new Error(`collections.${key} 第 ${i + 1} 条记录缺少有效字符串 id。`);
+      if (record.id.length > 200) throw new Error(`collections.${key} 第 ${i + 1} 条记录 id 过长（最多 200 字符）。`);
+      if (record.id.includes('\u0000')) throw new Error(`collections.${key} 第 ${i + 1} 条记录 id 含有非法字符。`);
+    }
+    collections[key] = list;
+    counts[key] = list.length;
+    total += list.length;
+  }
+  if (!Object.keys(counts).length) throw new Error('collections 中没有可识别的业务集合（settings / vehicles / tasks 等）。');
+  return {
+    raw,
+    collections,
+    counts,
+    total,
+    exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : '',
+    sourceMode: typeof raw.mode === 'string' ? raw.mode : '',
+  };
+}
+
+function buildClearSeedPayload({ mode, teamName, season, goal, endDate }) {
+  const clearAll = mode === 'all';
+  const team = {};
+  if (teamName) team.teamName = teamName;
+  if (season) team.season = season;
+  if (goal) team.goal = goal;
+  if (endDate) team.endDate = endDate;
+  return {
+    mode: clearAll ? 'all' : 'seed',
+    ...(clearAll ? { confirm: 'CLEAR_ALL' } : {}),
+    team,
+  };
+}
+
+function buildImportJsonPayload(parsed, mode) {
+  return {
+    mode: mode === 'replace' ? 'replace' : 'merge',
+    data: parsed.raw,
+  };
+}
+
+function importPreviewHTML(info, fileName, fileSize) {
+  const exportedAtText = info.exportedAt
+    ? (Number.isNaN(Date.parse(info.exportedAt)) ? info.exportedAt : fmtDateTime(info.exportedAt, { year: true }))
+    : '';
+  const countsHTML = COLLECTIONS.map((name) => {
+    const count = info.counts[name] ?? 0;
+    return `<div class="set-import-count${count ? '' : ' is-zero'}" role="listitem">
+      <span class="set-import-count-name">${escapeHTML(COLLECTION_LABELS[name] || name)}<code>${escapeHTML(name)}</code></span>
+      <span class="set-import-count-num">${count}</span>
+    </div>`;
+  }).join('');
+  const meta = [
+    `<span class="set-import-meta-file" title="${escapeHTML(fileName)}">${icon('file', 13)}<code>${escapeHTML(fileName)}</code></span>`,
+    `<span>${escapeHTML(formatBytes(fileSize))}</span>`,
+    `<span>共 <strong>${info.total}</strong> 条记录</span>`,
+    exportedAtText ? `<span>导出时间 ${escapeHTML(exportedAtText)}</span>` : '',
+    info.sourceMode ? `<span>来源模式 ${escapeHTML(info.sourceMode)}</span>` : '',
+  ].filter(Boolean).join('<span class="set-import-meta-sep">·</span>');
+  return `<div class="set-import-meta">${meta}</div>
+    <div class="set-import-counts" role="list" aria-label="各集合记录条数预览">${countsHTML}</div>
+    <fieldset class="set-recovery-scope set-import-modes">
+      <legend class="field-label">导入方式</legend>
+      <label class="set-radio-card is-on" for="set-import-mode-merge">
+        <input type="radio" name="set-import-mode" id="set-import-mode-merge" value="merge" checked>
+        <span class="set-radio-main"><span class="set-radio-title">合并导入</span><span class="set-radio-desc">按集合 + id 写入文件中的记录；文件未包含的现有记录保持不变。</span></span>
+      </label>
+      <label class="set-radio-card" for="set-import-mode-replace">
+        <input type="radio" name="set-import-mode" id="set-import-mode-replace" value="replace">
+        <span class="set-radio-main"><span class="set-radio-title">覆盖恢复（会软删不在文件内的旧记录）</span><span class="set-radio-desc">文件中的记录覆盖当前数据；当前库中存在但不在文件内的旧记录会被软删除，请确认文件完整。</span></span>
+      </label>
+    </fieldset>`;
+}
+
+function openClearSeedModal(ctx) {
+  if (!dataAdminAllowed(ctx)) {
+    toast('仅管理员可执行数据初始化操作', 'warning');
+    return;
+  }
+  if (ui.recoveryBusy) {
+    toast('已有数据恢复操作正在进行，请稍候', 'info');
+    return;
+  }
+  const team = ctx.summary?.team || {};
+  const rawTeam = (ctx.state?.rawData?.settings || []).find((item) => item?.id === 'team') || {};
+  const teamName = String(team.teamName || rawTeam.teamName || '');
+  const season = String(rawTeam.season || team.season || '');
+  const goal = String(team.goal || rawTeam.goal || '');
+  const endDate = String(rawTeam.endDate || team.endDate || '');
+  const body = `<form class="set-recovery-form" id="set-clear-seed-form" novalidate autocomplete="off">
+    <div class="notice warning">${icon('shield', 15)}<div><strong>操作前会自动生成备份文件</strong><div class="dim tiny">完成后会立即刷新界面数据；管理员账号、本地设置与不在清空范围内的记录不受影响。</div></div></div>
+    <div class="set-recovery-fields">
+      <div class="field">
+        <label class="field-label" for="set-clear-team"><span>队名</span><span class="hint">可选 · 最多 ${CLEAR_SEED_MAX_LEN.teamName} 字</span></label>
+        <input class="input" id="set-clear-team" type="text" maxlength="${CLEAR_SEED_MAX_LEN.teamName}" value="${escapeHTML(teamName)}" placeholder="例如：XX 大学 RoboMaster 战队" spellcheck="false" autocomplete="off">
+        <div class="field-error">队名最多 ${CLEAR_SEED_MAX_LEN.teamName} 个字符。</div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="set-clear-season"><span>赛季</span><span class="hint">可选 · 最多 ${CLEAR_SEED_MAX_LEN.season} 字</span></label>
+        <input class="input" id="set-clear-season" type="text" maxlength="${CLEAR_SEED_MAX_LEN.season}" value="${escapeHTML(season)}" placeholder="例如：2028 赛季" spellcheck="false" autocomplete="off">
+        <div class="field-error">赛季最多 ${CLEAR_SEED_MAX_LEN.season} 个字符。</div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="set-clear-goal"><span>目标</span><span class="hint">可选 · 最多 ${CLEAR_SEED_MAX_LEN.goal} 字</span></label>
+        <input class="input" id="set-clear-goal" type="text" maxlength="${CLEAR_SEED_MAX_LEN.goal}" value="${escapeHTML(goal)}" placeholder="例如：区域赛 · 四强" spellcheck="false" autocomplete="off">
+        <div class="field-error">目标最多 ${CLEAR_SEED_MAX_LEN.goal} 个字符。</div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="set-clear-end"><span>比赛结束日期</span><span class="hint">可选</span></label>
+        <input class="input" id="set-clear-end" type="date" value="${escapeHTML(endDate)}">
+        <div class="field-error">比赛结束日期格式应为 YYYY-MM-DD。</div>
+      </div>
+    </div>
+    <fieldset class="set-recovery-scope">
+      <legend class="field-label">清空范围</legend>
+      <label class="set-radio-card is-on" for="set-clear-mode-seed">
+        <input type="radio" name="set-clear-mode" id="set-clear-mode-seed" value="seed" checked>
+        <span class="set-radio-main"><span class="set-radio-title">仅清空示例数据（保留真实记录）</span><span class="set-radio-desc">只删除首次启动生成的演示数据；后来新增或修改的真实记录会保留。</span></span>
+      </label>
+      <label class="set-radio-card" for="set-clear-mode-all">
+        <input type="radio" name="set-clear-mode" id="set-clear-mode-all" value="all">
+        <span class="set-radio-main"><span class="set-radio-title">清空全部业务数据（需输入 CLEAR_ALL 确认）</span><span class="set-radio-desc">清空当前全部 12 个业务集合后再写入上方队伍信息；登录账号与本地设置保留。</span></span>
+      </label>
+      <div class="field set-clear-confirm" data-clear-all-wrap hidden>
+        <label class="field-label" for="set-clear-confirm"><span>危险操作确认 · 输入 <code>CLEAR_ALL</code></span><span class="hint">区分大小写</span></label>
+        <input class="input mono" id="set-clear-confirm" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="CLEAR_ALL">
+        <div class="field-error">请输入 <code>CLEAR_ALL</code> 以确认清空全部业务数据。</div>
+      </div>
+    </fieldset>
+    <div class="notice danger set-recovery-error" data-clear-seed-error role="alert" hidden></div>
+  </form>`;
+  openModal({
+    title: '正式开赛 · 清空示例数据',
+    subtitle: '仅管理员可操作 · 操作前自动生成备份文件',
+    iconName: 'flag',
+    size: 'lg',
+    body,
+    footer: `<button type="button" class="btn ghost" data-modal-close>取消</button><button type="submit" form="set-clear-seed-form" class="btn primary" data-clear-seed-submit>${icon('rotate', 14)}确认清空并开赛</button>`,
+    onMount(modal, close) {
+      const form = modal.querySelector('#set-clear-seed-form');
+      const submitBtn = modal.querySelector('[data-clear-seed-submit]');
+      const confirmWrap = modal.querySelector('[data-clear-all-wrap]');
+      const confirmInput = modal.querySelector('#set-clear-confirm');
+      const errorBox = modal.querySelector('[data-clear-seed-error]');
+      const radios = Array.from(modal.querySelectorAll('input[name="set-clear-mode"]'));
+      const teamInput = modal.querySelector('#set-clear-team');
+      const seasonInput = modal.querySelector('#set-clear-season');
+      const goalInput = modal.querySelector('#set-clear-goal');
+      const endInput = modal.querySelector('#set-clear-end');
+      const modeOf = () => (modal.querySelector('input[name="set-clear-mode"]:checked')?.value === 'all' ? 'all' : 'seed');
+      const clearError = () => {
+        if (!errorBox) return;
+        errorBox.hidden = true;
+        errorBox.innerHTML = '';
+      };
+      const showError = (message) => {
+        if (!errorBox) return;
+        errorBox.hidden = false;
+        errorBox.innerHTML = `${icon('alert', 15)}<div>${escapeHTML(message)}</div>`;
+      };
+      const syncModeUI = () => {
+        const all = modeOf() === 'all';
+        modal.querySelectorAll('.set-radio-card').forEach((card) => {
+          card.classList.toggle('is-on', Boolean(card.querySelector('input[type="radio"]')?.checked));
+        });
+        if (confirmWrap) confirmWrap.hidden = !all;
+        if (submitBtn) {
+          submitBtn.classList.toggle('primary', !all);
+          submitBtn.classList.toggle('danger', all);
+          submitBtn.innerHTML = all
+            ? `${icon('alert', 14)}确认清空全部数据`
+            : `${icon('rotate', 14)}确认清空并开赛`;
+        }
+        clearError();
+      };
+      radios.forEach((input) => input.addEventListener('change', () => {
+        syncModeUI();
+        if (modeOf() === 'all') {
+          try { confirmInput?.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+        }
+      }));
+      confirmInput?.addEventListener('input', () => {
+        confirmInput.closest('.field')?.classList.remove('invalid');
+        confirmInput.removeAttribute('aria-invalid');
+      });
+      syncModeUI();
+      const submit = async () => {
+        if (ui.recoveryBusy) return;
+        clearError();
+        const all = modeOf() === 'all';
+        const teamValue = String(teamInput?.value ?? '').trim();
+        const seasonValue = String(seasonInput?.value ?? '').trim();
+        const goalValue = String(goalInput?.value ?? '').trim();
+        const endValue = String(endInput?.value ?? '').trim();
+        let firstInvalid = null;
+        [teamInput, seasonInput, goalInput, endInput].forEach((el) => clearFieldError(el));
+        if (teamValue.length > CLEAR_SEED_MAX_LEN.teamName) {
+          markFieldError(teamInput, `队名最多 ${CLEAR_SEED_MAX_LEN.teamName} 个字符。`);
+          firstInvalid = firstInvalid || teamInput;
+        }
+        if (seasonValue.length > CLEAR_SEED_MAX_LEN.season) {
+          markFieldError(seasonInput, `赛季最多 ${CLEAR_SEED_MAX_LEN.season} 个字符。`);
+          firstInvalid = firstInvalid || seasonInput;
+        }
+        if (goalValue.length > CLEAR_SEED_MAX_LEN.goal) {
+          markFieldError(goalInput, `目标最多 ${CLEAR_SEED_MAX_LEN.goal} 个字符。`);
+          firstInvalid = firstInvalid || goalInput;
+        }
+        if (endValue && !/^\d{4}-\d{2}-\d{2}$/.test(endValue)) {
+          markFieldError(endInput, '比赛结束日期格式应为 YYYY-MM-DD。');
+          firstInvalid = firstInvalid || endInput;
+        }
+        if (all && confirmInput && confirmInput.value.trim() !== 'CLEAR_ALL') {
+          markFieldError(confirmInput, '请输入大写的 CLEAR_ALL 以确认清空全部业务数据。');
+          firstInvalid = firstInvalid || confirmInput;
+        }
+        if (firstInvalid) {
+          try { firstInvalid.focus(); } catch (_) { /* ignore */ }
+          showError('请先修正标红的字段后再继续。');
+          return;
+        }
+        const payload = buildClearSeedPayload({
+          mode: all ? 'all' : 'seed',
+          teamName: teamValue,
+          season: seasonValue,
+          goal: goalValue,
+          endDate: endValue,
+        });
+        ui.recoveryBusy = true;
+        const original = submitBtn?.innerHTML || '';
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.classList.add('is-loading');
+          submitBtn.innerHTML = `${icon('refresh', 14, 'set-spin')}处理中…`;
+        }
+        try {
+          const res = await api.post('/api/data/clear-seed', payload);
+          const backupFile = backupFileFromResponse(res);
+          const cleared = Number(res?.cleared);
+          const kept = Number(res?.kept);
+          const counts = Number.isFinite(cleared)
+            ? `（清空 ${cleared} 条${Number.isFinite(kept) ? `，保留 ${kept} 条` : ''}）`
+            : '';
+          close();
+          await ctx.refresh('clear-seed');
+          await refreshBackups({ silent: true });
+          toast(`已${all ? '清空全部业务数据' : '清空示例数据'}${counts} · 已自动生成备份文件${backupFile ? ` ${backupFile}` : ''}`, 'success');
+        } catch (error) {
+          const message = error?.message || '清空数据失败，请稍后重试';
+          showError(message);
+          toast(message, 'error');
+          if (submitBtn?.isConnected) {
+            submitBtn.disabled = false;
+            submitBtn.classList.remove('is-loading');
+            submitBtn.innerHTML = original;
+          }
+        } finally {
+          ui.recoveryBusy = false;
+        }
+      };
+      form?.addEventListener('submit', (event) => {
+        event.preventDefault();
+        void submit();
+      });
+    },
+  });
+}
+
+function openImportJsonModal(ctx) {
+  if (!dataAdminAllowed(ctx)) {
+    toast('仅管理员可导入 JSON 恢复', 'warning');
+    return;
+  }
+  if (ui.recoveryBusy) {
+    toast('已有数据恢复操作正在进行，请稍候', 'info');
+    return;
+  }
+  let parsedInfo = null;
+  let sourceFileName = '';
+  let sourceFileSize = 0;
+  let parsing = false;
+  const body = `<div class="set-import-dialog">
+    <div class="set-import-main" data-import-main>
+      <div class="notice accent">${icon('info', 15)}<div><strong>先校验，再确认导入</strong><div class="dim tiny">支持由“导出 JSON”下载的文件（含 collections 的 12 个业务集合）。文件只在本机浏览器解析并提交给本机服务，不会上传到外部。</div></div></div>
+      <div class="set-import-file-row">
+        <input type="file" id="set-import-file" accept=".json,application/json" hidden>
+        <button type="button" class="btn subtle" data-import-pick-file>${icon('folder', 14)}选择 .json 文件</button>
+        <span class="set-import-file-name dim" data-import-file-name>尚未选择文件</span>
+      </div>
+      <div class="notice danger set-recovery-error" data-import-error role="alert" hidden></div>
+      <div class="set-import-empty" data-import-empty>${icon('upload', 20)}<span>选择本地 .json 文件后，这里会显示各集合条数预览与导入方式。</span></div>
+      <div class="set-import-preview" data-import-preview hidden></div>
+      <div class="notice danger set-recovery-error" data-import-submit-error role="alert" hidden></div>
+    </div>
+    <div class="set-import-confirm" data-import-confirm hidden></div>
+  </div>`;
+  openModal({
+    title: '导入 JSON 恢复',
+    subtitle: '兼容「导出 JSON」格式 · 仅管理员可操作',
+    iconName: 'upload',
+    size: 'lg',
+    body,
+    footer: `<button type="button" class="btn ghost" data-modal-close>取消</button><button type="button" class="btn primary" data-import-submit disabled>${icon('upload', 14)}导入并恢复</button>`,
+    onMount(modal, close) {
+      const fileInput = modal.querySelector('#set-import-file');
+      const pickBtn = modal.querySelector('[data-import-pick-file]');
+      const fileNameEl = modal.querySelector('[data-import-file-name]');
+      const errorEl = modal.querySelector('[data-import-error]');
+      const submitErrorEl = modal.querySelector('[data-import-submit-error]');
+      const emptyEl = modal.querySelector('[data-import-empty]');
+      const previewEl = modal.querySelector('[data-import-preview]');
+      const submitBtn = modal.querySelector('[data-import-submit]');
+      const mainEl = modal.querySelector('[data-import-main]');
+      const confirmEl = modal.querySelector('[data-import-confirm]');
+      const footEl = modal.querySelector('.modal-foot');
+      const showNotice = (el, message) => {
+        if (!el) return;
+        el.hidden = false;
+        el.innerHTML = `${icon('alert', 15)}<div>${escapeHTML(message)}</div>`;
+      };
+      const clearNotice = (el) => {
+        if (!el) return;
+        el.hidden = true;
+        el.innerHTML = '';
+      };
+      const resetPreview = () => {
+        parsedInfo = null;
+        if (previewEl) {
+          previewEl.hidden = true;
+          previewEl.innerHTML = '';
+        }
+        if (emptyEl) emptyEl.hidden = false;
+        if (submitBtn) submitBtn.disabled = true;
+      };
+      const setPickBusy = (busy) => {
+        parsing = busy;
+        if (!pickBtn) return;
+        pickBtn.disabled = busy;
+        pickBtn.innerHTML = busy ? `${icon('refresh', 14, 'set-spin')}解析中…` : `${icon('folder', 14)}选择 .json 文件`;
+      };
+      const loadFile = async (file) => {
+        resetPreview();
+        clearNotice(errorEl);
+        clearNotice(submitErrorEl);
+        sourceFileName = String(file.name || '导出数据.json');
+        sourceFileSize = Number(file.size) || 0;
+        if (fileNameEl) fileNameEl.textContent = `${sourceFileName} · ${formatBytes(sourceFileSize)}`;
+        if (!/\.json$/i.test(sourceFileName)) {
+          showNotice(errorEl, '请选择扩展名为 .json 的文件。');
+          return;
+        }
+        if (sourceFileSize > IMPORT_FILE_MAX_BYTES) {
+          showNotice(errorEl, '文件超过约 4 MB 上限（服务端请求体上限 4 MB），请精简后再导入。');
+          return;
+        }
+        setPickBusy(true);
+        try {
+          const text = await file.text();
+          let raw;
+          try {
+            raw = JSON.parse(text);
+          } catch (_) {
+            throw new Error('JSON 解析失败：请检查文件内容是否为合法的导出 JSON。');
+          }
+          parsedInfo = validateExportJson(raw);
+          previewEl.innerHTML = importPreviewHTML(parsedInfo, sourceFileName, sourceFileSize);
+          previewEl.hidden = false;
+          emptyEl.hidden = true;
+          submitBtn.disabled = !dataAdminAllowed(ctx) || ui.recoveryBusy;
+        } catch (error) {
+          resetPreview();
+          showNotice(errorEl, error?.message || '文件解析或校验失败。');
+        } finally {
+          setPickBusy(false);
+        }
+      };
+      pickBtn?.addEventListener('click', () => {
+        if (!parsing) fileInput?.click();
+      });
+      fileInput?.addEventListener('change', () => {
+        const picked = fileInput.files?.[0];
+        fileInput.value = '';
+        if (picked) void loadFile(picked);
+      });
+      previewEl?.addEventListener('change', (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLInputElement) || target.name !== 'set-import-mode') return;
+        previewEl.querySelectorAll('.set-radio-card').forEach((card) => {
+          card.classList.toggle('is-on', Boolean(card.querySelector('input[type="radio"]')?.checked));
+        });
+        clearNotice(submitErrorEl);
+      });
+      submitBtn?.addEventListener('click', () => {
+        if (ui.recoveryBusy) {
+          toast('已有数据恢复操作正在进行，请稍候', 'info');
+          return;
+        }
+        if (parsing) return;
+        clearNotice(submitErrorEl);
+        if (!parsedInfo || !previewEl || previewEl.hidden) {
+          showNotice(submitErrorEl, '请先选择并校验通过一个 JSON 文件。');
+          return;
+        }
+        const replace = previewEl.querySelector('input[name="set-import-mode"]:checked')?.value === 'replace';
+        const mode = replace ? 'replace' : 'merge';
+        const covered = COLLECTIONS.filter((name) => (parsedInfo.counts[name] || 0) > 0);
+        const countsText = covered.length
+          ? covered.map((name) => `${COLLECTION_LABELS[name] || name} ${parsedInfo.counts[name]} 条`).join('、')
+          : '文件内各集合均为空';
+        const confirmTitle = replace ? '确认覆盖恢复' : '确认合并导入';
+        const confirmMessage = replace
+          ? `即将用文件中的记录覆盖当前业务数据（${countsText}）：同集合同 id 以文件内容为准，当前库中不在文件内的旧记录会被软删除；确认前会自动生成当前数据库备份。请确认文件完整。`
+          : `即将把文件中的记录合并到当前业务数据（${countsText}）：同集合同 id 以文件内容为准，文件未包含的现有记录保持不变；确认前会自动生成当前数据库备份。`;
+        if (!confirmEl || !mainEl) return;
+        confirmEl.innerHTML = `<div class="notice ${replace ? 'danger' : 'accent'}">${icon(replace ? 'alert' : 'upload', 15)}<div><strong>${confirmTitle}</strong><div class="dim tiny">${confirmMessage}</div></div></div>
+          <div class="set-import-confirm-meta">${icon('file', 13)}<code>${escapeHTML(sourceFileName)}</code><span class="set-import-meta-sep">·</span><span>${escapeHTML(countsText)}</span><span class="set-import-meta-sep">·</span><span>${replace ? '覆盖恢复（会软删不在文件内的旧记录）' : '合并导入（保留文件外现有记录）'}</span></div>
+          <div class="notice danger set-recovery-error" data-import-confirm-error role="alert" hidden></div>
+          <div class="btn-group set-import-confirm-actions">
+            <button type="button" class="btn subtle" data-import-confirm-cancel>${icon('arrowLeft', 14)}返回修改</button>
+            <button type="button" class="btn ${replace ? 'danger' : 'primary'}" data-import-confirm-ok>${icon(replace ? 'alert' : 'checkCircle', 14)}${confirmTitle}</button>
+          </div>`;
+        mainEl.hidden = true;
+        if (footEl) footEl.hidden = true;
+        confirmEl.hidden = false;
+        const confirmErrorEl = confirmEl.querySelector('[data-import-confirm-error]');
+        const cancelConfirmBtn = confirmEl.querySelector('[data-import-confirm-cancel]');
+        const okConfirmBtn = confirmEl.querySelector('[data-import-confirm-ok]');
+        cancelConfirmBtn?.addEventListener('click', () => {
+          if (ui.recoveryBusy) return;
+          confirmEl.hidden = true;
+          confirmEl.innerHTML = '';
+          mainEl.hidden = false;
+          if (footEl) footEl.hidden = false;
+        });
+        okConfirmBtn?.addEventListener('click', async () => {
+          if (ui.recoveryBusy) return;
+          ui.recoveryBusy = true;
+          const original = okConfirmBtn.innerHTML;
+          okConfirmBtn.disabled = true;
+          if (cancelConfirmBtn) cancelConfirmBtn.disabled = true;
+          okConfirmBtn.classList.add('is-loading');
+          okConfirmBtn.innerHTML = `${icon('refresh', 14, 'set-spin')}导入中…`;
+          try {
+            const res = await api.post('/api/import', buildImportJsonPayload(parsedInfo, mode));
+            const backupFile = backupFileFromResponse(res);
+            const imported = Number.isFinite(Number(res?.imported)) ? Number(res.imported) : parsedInfo.total;
+            const deleted = Number(res?.deleted);
+            close();
+            await ctx.refresh('import-json');
+            await refreshBackups({ silent: true });
+            toast(`已${replace ? '覆盖恢复' : '合并导入'} ${imported} 条记录${replace && Number.isFinite(deleted) && deleted > 0 ? ` · 软删 ${deleted} 条旧记录` : ''}${backupFile ? ` · 自动生成备份文件 ${backupFile}` : ''}`, 'success');
+          } catch (error) {
+            const message = error?.message || '导入 JSON 失败，请稍后重试';
+            if (confirmErrorEl) {
+              confirmErrorEl.hidden = false;
+              confirmErrorEl.innerHTML = `${icon('alert', 15)}<div>${escapeHTML(message)}</div>`;
+            }
+            toast(message, 'error');
+            if (okConfirmBtn.isConnected) {
+              okConfirmBtn.disabled = false;
+              if (cancelConfirmBtn) cancelConfirmBtn.disabled = false;
+              okConfirmBtn.classList.remove('is-loading');
+              okConfirmBtn.innerHTML = original;
+            }
+          } finally {
+            ui.recoveryBusy = false;
+          }
+        });
+        try { okConfirmBtn?.focus(); } catch (_) { /* ignore */ }
+      });
+    },
+  });
+}
+
+async function handleBackupRestore(btn, ctx) {
+  if (!dataAdminAllowed(ctx)) {
+    toast('仅管理员可从备份恢复数据库', 'warning');
+    return;
+  }
+  if (ui.recoveryBusy) {
+    toast('已有数据恢复操作正在进行，请稍候', 'info');
+    return;
+  }
+  const file = String(btn?.dataset?.backupRestore || '');
+  if (!/^rmmonitor-\d{8}-\d{6}(-\d+)?\.sqlite$/.test(file)) {
+    toast('备份文件名异常，无法恢复', 'error');
+    return;
+  }
+  const ok = await confirmDialog({
+    title: '从备份恢复数据库',
+    subtitle: `${file} · SQLite 快照恢复`,
+    iconName: 'rotate',
+    danger: true,
+    message: `确定从备份 ${file} 恢复数据库吗？恢复前会自动先把当前数据库备份为新的快照；恢复会保留管理员账号与本地设置（主题、令牌、路径等），但当前业务数据会被该快照内容替换。`,
+    confirmText: '确认恢复',
+    cancelText: '取消',
+  });
+  if (!ok) return;
+  ui.recoveryBusy = true;
+  try {
+    const res = await api.post(`/api/backups/${encodeURIComponent(file)}/restore`, { confirm: 'RESTORE' });
+    const safetyBackup = backupFileFromResponse(res);
+    const restored = Number(res?.restored);
+    await ctx.refresh('backup-restore');
+    await refreshBackups({ silent: true });
+    toast(`已从备份 ${file} 恢复数据库${Number.isFinite(restored) ? `（${restored} 条记录）` : ''} · 恢复前已自动生成备份文件${safetyBackup ? ` ${safetyBackup}` : ''}`, 'success');
+  } catch (error) {
+    toast(error?.message || '从备份恢复失败，请稍后重试', 'error');
+  } finally {
+    ui.recoveryBusy = false;
+  }
+}
+
+/* --------------------------------------------------------------------------
    Scrollspy & focus restore
    -------------------------------------------------------------------------- */
 
@@ -2310,11 +2926,20 @@ function bindPage(root, ctx) {
     const backupCreateBtn = hit('[data-backup-create]');
     if (backupCreateBtn) { event.preventDefault(); void handleBackupCreate(backupCreateBtn, ctx); return; }
 
+    const backupRestoreBtn = hit('[data-backup-restore]');
+    if (backupRestoreBtn) { event.preventDefault(); void handleBackupRestore(backupRestoreBtn, ctx); return; }
+
     const backupsRefreshBtn = hit('[data-backups-refresh]');
     if (backupsRefreshBtn) { event.preventDefault(); void handleBackupsRefresh(backupsRefreshBtn); return; }
 
     const retryBtn = hit('[data-backup-retry]');
     if (retryBtn) { event.preventDefault(); void refreshBackups(); }
+
+    const clearSeedBtn = hit('[data-data-clear-seed]');
+    if (clearSeedBtn) { event.preventDefault(); openClearSeedModal(ctx); return; }
+
+    const importJsonBtn = hit('[data-data-import-json]');
+    if (importJsonBtn) { event.preventDefault(); openImportJsonModal(ctx); return; }
   });
 
   const onEdit = (event) => {
@@ -2377,6 +3002,7 @@ function bindPage(root, ctx) {
 
 export async function render(root, ctx) {
   liveRoot = root;
+  liveCtx = ctx;
   root.classList.add('set-page');
   const requestedSection = String(ctx.route?.query?.section || '').trim();
   const deepSection = SECTION_LIST.some((sec) => sec.id === requestedSection) ? requestedSection : '';
@@ -2424,6 +3050,7 @@ export async function render(root, ctx) {
 
   return () => {
     if (liveRoot === root) liveRoot = null;
+    if (liveCtx === ctx) liveCtx = null;
     window.clearTimeout(focusTimer);
     scroller?.removeEventListener('scroll', onScroll);
     if (raf) window.cancelAnimationFrame(raf);

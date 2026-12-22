@@ -60,11 +60,9 @@ function loadRouteModule(name) {
 
 const NAV_SECTIONS = [
   { label: '工作台', routes: ['display', 'tasks', 'docs'] },
-  { label: '战情', routes: ['dashboard', 'vehicles', 'maintenance'] },
-  { label: '研发', routes: ['progress', 'members'] },
+  { label: '战情', routes: ['dashboard', 'vehicles', 'maintenance', 'progress', 'members'] },
   { label: '经营', routes: ['finance', 'procurement', 'manufacturers', 'sponsors'] },
-  { label: '智造', routes: ['printers'] },
-  { label: '系统', routes: ['seasons', 'settings'] },
+  { label: '制造与系统', routes: ['printers', 'seasons', 'settings'] },
 ];
 
 let shellReady = false;
@@ -169,9 +167,9 @@ function shellHTML() {
     <div class="app-shell" id="shell">
       <div class="nav-scrim" id="nav-scrim"></div>
       <aside class="sidebar" aria-label="主导航">
-        <a class="sidebar-brand" href="#/dashboard" aria-label="RM 战情台首页">
+        <a class="sidebar-brand" href="#/dashboard" aria-label="RoboMonitor 首页">
           <span class="brand-mark-wrap"><img class="brand-mark" src="/assets/logo.svg" alt="" width="36" height="36"><span class="brand-skin-badge" data-skin-brand-badge aria-hidden="true">${skinBrandBadgeSVG()}</span></span>
-          <div class="brand-text"><div class="brand-title">RM 战情台</div><div class="brand-sub">PROGRESS HUB · 2027</div></div>
+          <div class="brand-text"><div class="brand-title">RoboMonitor</div><div class="brand-sub" id="sidebar-brand-sub">LOCAL FIRST</div></div>
         </a>
         <nav class="nav-scroll">${navHTML()}
         </nav>
@@ -211,6 +209,8 @@ function updateChrome() {
   if (!shellReady) return;
   const seasonLabel = document.getElementById('season-label');
   if (seasonLabel) seasonLabel.textContent = state.viewSeasonName || state.summary?.team?.season || state.localSettings?.season || '2027 赛季';
+  const brandSub = document.getElementById('sidebar-brand-sub');
+  if (brandSub) brandSub.textContent = state.viewSeasonName || state.summary?.team?.season || 'LOCAL FIRST';
   const ctxLabel = document.getElementById('ctx-label');
   if (ctxLabel) ctxLabel.textContent = `${fmtDate(new Date(), { year: true })} · ${state.summary?.team?.teamName || '战队战情'}${state.viewingArchive ? ' · 归档只读' : ''}`;
   document.documentElement.dataset.archive = state.viewingArchive ? '1' : '';
@@ -229,7 +229,7 @@ function updateChrome() {
   updateSyncChrome();
   updateLaunchChrome();
   updateBellChrome();
-  document.title = `${currentRoute ? ROUTES[currentRoute.name].title : '总览'} · RM 战情台`;
+  document.title = `${currentRoute ? ROUTES[currentRoute.name].title : '总览'} · RoboMonitor`;
 }
 
 function updateBellChrome() {
@@ -1087,7 +1087,7 @@ function openCommandPalette() {
 function fatalScreen(error) {
   const app = document.getElementById('app');
   if (!app) return;
-  app.innerHTML = `<div class="boot-fatal"><div class="boot-fatal-card"><img src="/assets/logo.svg" width="56" height="56" alt="" style="margin:0 auto 14px;border-radius:16px"><h1>战情台没有启动成功</h1><p>${escapeHTML(error?.message || '未知错误')}</p><button class="btn primary" type="button" id="boot-retry">重新尝试</button><div class="dim tiny" style="margin-top:14px">如果问题持续，请查看本地服务终端输出。</div></div></div>`;
+  app.innerHTML = `<div class="boot-fatal"><div class="boot-fatal-card"><img src="/assets/logo.svg" width="56" height="56" alt="" style="margin:0 auto 14px;border-radius:16px"><h1>RoboMonitor 没有启动成功</h1><p>${escapeHTML(error?.message || '未知错误')}</p><button class="btn primary" type="button" id="boot-retry">重新尝试</button><div class="dim tiny" style="margin-top:14px">如果问题持续，请查看本地服务终端输出。</div></div></div>`;
   document.getElementById('boot-retry')?.addEventListener('click', () => window.location.reload());
 }
 

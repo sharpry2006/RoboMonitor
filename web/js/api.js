@@ -32,7 +32,7 @@ async function request(method, path, body, options = {}) {
     if (err?.name === 'AbortError') {
       throw new ApiError('请求超时，请稍后再试', 0, null);
     }
-    throw new ApiError('无法连接本地服务，请确认 RM 战情台正在运行', 0, null);
+    throw new ApiError('无法连接本地服务，请确认 RoboMonitor 正在运行', 0, null);
   } finally {
     if (timer) window.clearTimeout(timer);
   }

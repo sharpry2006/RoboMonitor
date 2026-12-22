@@ -67,11 +67,6 @@ const PRINT_RESULT_COLORS = {
   已结束: 'var(--text-3)',
   打印中: 'var(--accent)',
 };
-const PREVIEW_TODO_ITEMS = [
-  { text: '核对本周在途报销与发票', due: '今天', done: false },
-  { text: '检查英雄与哨兵联调任务', due: '本周', done: false },
-  { text: '确认 CNC 加工交期与验收', due: '待定', done: false },
-];
 const LAYOUT_BYTE_LIMIT = 32768;
 
 /* --------------------------------------------------------------------------
@@ -1300,7 +1295,6 @@ function todoItemHTML(item, index) {
 function renderTodoBody(widget, opts = {}) {
   let items = Array.isArray(widget?.options?.items) ? widget.options.items : [];
   if (opts.preview) {
-    if (!items.length) items = PREVIEW_TODO_ITEMS;
     if (!items.length) return `<div class="viz-empty">${icon('checkCircle', 18)}<span>还没有待办</span></div>`;
     return `<ul class="todo-list">${items.map((item) => `<li class="todo-item${item.done ? ' is-done' : ''}">
       <input type="checkbox" ${item.done ? 'checked' : ''} disabled>
@@ -1464,7 +1458,7 @@ function pageHTML(ctx) {
   const launchActions = `
     <button class="btn sm subtle" type="button" data-launch="solidworks">${icon('cube', 14)}SolidWorks</button>
     <button class="btn sm subtle" type="button" data-launch="bambustudio">${icon('printer', 14)}Bambu Studio</button>
-    <button class="btn sm subtle" type="button" data-launch="forum">${icon('globe', 14)}RM 论坛</button>`;
+    <button class="btn sm subtle" type="button" data-launch="forum">${icon('globe', 14)}RoboMaster 论坛</button>`;
   return `${pageHead({
     eyebrow: 'MISSION CONTROL',
     title: '队伍总览',

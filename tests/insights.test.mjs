@@ -165,7 +165,7 @@ test('insights：buildFleetQuoteText 按供应商分组生成询价文本', () =
 test('insights：buildTeamReport 生成完整 Markdown 战报', () => {
   const report = buildTeamReport(fixture(), null, { today: TODAY, now: new Date('2026-12-20T08:05:00') });
   for (const part of [
-    '# RM 战情台 · 队伍战报（2026-12-20）',
+    '# RoboMonitor · 队伍战报（2026-12-20）',
     '## 一、队伍概览',
     '## 二、车辆进度',
     '英雄 H1',

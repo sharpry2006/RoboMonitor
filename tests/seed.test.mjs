@@ -24,7 +24,7 @@ test('种子：集合数量与 id 完整', () => {
 test('种子：settings 与 5 台车符合契约', () => {
   const team = seed.settings[0];
   assert.equal(team.id, 'team');
-  assert.equal(team.teamName, 'RM 战情台');
+  assert.equal(team.teamName, '示例战队');
   assert.equal(team.season, '2027 赛季');
   assert.equal(team.operationsProgress, 58);
   assert.equal(team.goal, '区域赛 · 八强');

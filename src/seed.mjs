@@ -12,7 +12,7 @@ export const SEED_UPDATED_AT = '2026-01-01T00:00:00.000Z';
 const settings = [
   {
     id: 'team',
-    teamName: 'RM 战情台',
+    teamName: '示例战队',
     season: '2027 赛季',
     operationsProgress: 58,
     goal: '区域赛 · 八强',

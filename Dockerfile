@@ -1,4 +1,4 @@
-# RoboMaster Monitor · 同步服务镜像（server 模式，不包含 web/ 前端）
+# RoboMonitor · 同步服务镜像（server 模式，不包含 web/ 前端）
 # 零 npm 依赖：Node.js 24 内置 node:sqlite 与 fetch，无需 npm install。
 FROM node:24-alpine
 

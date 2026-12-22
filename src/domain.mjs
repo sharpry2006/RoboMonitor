@@ -965,9 +965,9 @@ export function buildAiReport(collections = {}, options = {}) {
   const lines = [];
   const stamp = Number.isNaN(now.getTime()) ? today : `${today} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const money = (value) => `¥${roundMoney(value)}`;
-  lines.push(`# ${options.title || 'RM 战情台 · 队伍战报'}（${today}）`);
+  lines.push(`# ${options.title || 'RoboMonitor · 队伍战报'}（${today}）`);
   lines.push('');
-  lines.push(`> 生成时间：${stamp} · 数据版本：${snapshot.dataRev} · 由 RM 战情台 AI 分析接口生成`);
+  lines.push(`> 生成时间：${stamp} · 数据版本：${snapshot.dataRev} · 由 RoboMonitor AI 分析接口生成`);
   lines.push('');
   lines.push('## 一、队伍概览');
   lines.push('');

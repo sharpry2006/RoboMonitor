@@ -207,6 +207,7 @@ export class Store {
       liveRows: this.db.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev FROM records WHERE deleted = 0 ORDER BY collection ASC, id ASC'),
       dirtyRows: this.db.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev FROM records WHERE dirty = 1 ORDER BY updated_at ASC, collection ASC, id ASC'),
       dirtyCount: this.db.prepare('SELECT COUNT(*) AS c FROM records WHERE dirty = 1'),
+      countLive: this.db.prepare('SELECT COUNT(*) AS c FROM records WHERE deleted = 0'),
       maxRev: this.db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM records'),
       rowsSinceRev: this.db.prepare(
         'SELECT collection, id, data, updated_at, deleted, dirty, rev FROM records WHERE rev > ? ORDER BY rev ASC LIMIT ?',
@@ -674,6 +675,283 @@ export class Store {
       if (inserted > 0) this.metaSet('seeded_at', nowIso(this.nowFn()));
     });
     return inserted;
+  }
+
+  // ---- 数据生命周期：清理示例 / 导入快照 / 恢复备份 ----
+
+  _createSafetyBackup() {
+    try {
+      return this.createBackup();
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      throw new AppError(`创建安全备份失败，已中止操作：${err?.message || err}`, 500);
+    }
+  }
+
+  _normalizeTeamPatch(team) {
+    if (team === undefined || team === null) return null;
+    if (!isPlainObject(team)) throw new AppError('team 必须是 JSON 对象', 400);
+    const limits = { teamName: 200, season: 200, goal: 500, endDate: 40 };
+    const out = {};
+    for (const key of Object.keys(team)) {
+      if (!Object.prototype.hasOwnProperty.call(limits, key)) continue;
+      const value = team[key];
+      if (value === undefined) continue;
+      if (typeof value !== 'string') throw new AppError(`team.${key} 必须是字符串`, 400);
+      if (value.includes('\u0000')) throw new AppError(`team.${key} 含有非法字符`, 400);
+      const trimmed = value.trim();
+      if (trimmed.length > limits[key]) throw new AppError(`team.${key} 过长（最多 ${limits[key]} 字符）`, 400);
+      out[key] = trimmed;
+    }
+    return out;
+  }
+
+  _resolveImportMode(payload, mode) {
+    if (mode !== undefined && mode !== null && mode !== '') {
+      if (mode !== 'merge' && mode !== 'replace') throw new AppError('mode 必须是 merge 或 replace', 400);
+      return mode;
+    }
+    const payloadMode = isPlainObject(payload) ? payload.mode : undefined;
+    if (payloadMode === undefined || payloadMode === null || payloadMode === '' || payloadMode === 'local' || payloadMode === 'server') {
+      return 'merge';
+    }
+    if (payloadMode === 'merge' || payloadMode === 'replace') return payloadMode;
+    throw new AppError('mode 必须是 merge 或 replace', 400);
+  }
+
+  /** 校验并展开导入数据为 [{collection, id, data}]；任何非法项在写入前抛 400。 */
+  _normalizeImportPayload(payload) {
+    if (!isPlainObject(payload)) throw new AppError('导入数据必须是 JSON 对象', 400);
+    const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+    let source;
+    let explicit = false;
+    if (hasOwn(payload, 'data') && payload.data !== undefined) {
+      if (!isPlainObject(payload.data)) throw new AppError('data 必须是 JSON 对象', 400);
+      if (hasOwn(payload.data, 'collections')) {
+        source = payload.data.collections;
+        explicit = true;
+      } else if (hasOwn(payload, 'collections') && payload.collections !== undefined) {
+        source = payload.collections;
+        explicit = true;
+      } else {
+        throw new AppError('导入数据缺少 collections', 400);
+      }
+      if (!isPlainObject(source)) throw new AppError('collections 必须是 JSON 对象', 400);
+    } else if (hasOwn(payload, 'collections') && payload.collections !== undefined) {
+      source = payload.collections;
+      explicit = true;
+      if (!isPlainObject(source)) throw new AppError('collections 必须是 JSON 对象', 400);
+    } else {
+      source = payload;
+    }
+    if (!isPlainObject(source)) throw new AppError('collections 必须是 JSON 对象', 400);
+    const metadataKeys = new Set(['ok', 'service', 'version', 'mode', 'exportedAt']);
+    const names = [];
+    for (const key of Object.keys(source)) {
+      if (isCollection(key)) names.push(key);
+      else if (!explicit && metadataKeys.has(key)) continue;
+      else throw new AppError(`未知集合：${key}`, 400);
+    }
+    if (names.length === 0) throw new AppError('导入数据不能为空（至少包含一个集合）', 400);
+    const items = [];
+    for (const collection of names) {
+      const list = source[collection];
+      if (!Array.isArray(list)) throw new AppError(`集合 ${collection} 必须是数组`, 400);
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list[i];
+        if (!isPlainObject(item)) throw new AppError(`${collection}[${i}] 必须是 JSON 对象`, 400);
+        let id;
+        try {
+          id = validateRecordId(item.id);
+        } catch (err) {
+          throw new AppError(`${collection}[${i}]：${err?.message || 'id 无效'}`, 400);
+        }
+        items.push({ collection, id, data: item });
+      }
+    }
+    return items;
+  }
+
+  /**
+   * 清理示例 / 全部业务数据：
+   * - mode='seed'：仅软删除 updatedAt 严格等于 SEED_UPDATED_AT 的示例记录，保留 settings.team；
+   * - mode='all'：软删除全部业务记录，保留 settings.team；
+   * - team 对象会合并进 settings.team 并标 dirty=1；
+   * - 永远先创建安全备份，备份失败则中止且不改动任何记录。
+   */
+  clearSeedData({ mode = 'seed', team = null } = {}) {
+    if (this._closed) throw new Error('数据库已关闭');
+    if (this._txDepth > 0) throw new AppError('不能在事务中执行清理', 400);
+    const resolvedMode = mode === undefined || mode === null || mode === '' ? 'seed' : mode;
+    if (resolvedMode !== 'seed' && resolvedMode !== 'all') throw new AppError('mode 必须是 seed 或 all', 400);
+    const teamPatch = this._normalizeTeamPatch(team);
+    const backup = this._createSafetyBackup();
+    const at = nowIso(this.nowFn());
+    const result = this.withTransaction(() => {
+      let cleared = 0;
+      for (const row of this._stmt.liveRows.all()) {
+        if (!isCollection(row.collection)) continue;
+        if (row.collection === 'settings' && row.id === 'team') continue;
+        if (resolvedMode === 'seed' && row.updated_at !== SEED_UPDATED_AT) continue;
+        this.deleteLocalRecord(row.collection, row.id, { updatedAt: at });
+        cleared += 1;
+      }
+      const existingTeam = this.getRow('settings', 'team');
+      const hasLiveTeam = Boolean(existingTeam && !existingTeam.deleted && isPlainObject(existingTeam.data));
+      if (teamPatch || resolvedMode === 'all') {
+        const merged = { ...(hasLiveTeam ? existingTeam.data : {}), ...(teamPatch || {}), id: 'team' };
+        this.putLocalRecord('settings', 'team', merged, { updatedAt: at, dirty: true });
+      }
+      const kept = Number(this._stmt.countLive.get()?.c) || 0;
+      return { cleared, kept };
+    });
+    return { ok: true, mode: resolvedMode, cleared: result.cleared, kept: result.kept, backup };
+  }
+
+  /**
+   * 导入快照（兼容导出 JSON 的 collections / data.collections / 直接集合映射三种形状）。
+   * - merge：upsert 导入记录，不动其它现有记录；
+   * - replace：先软删除不在导入集合中的现存业务记录，再 upsert 导入记录；
+   * - 永远先创建安全备份，且所有校验在备份与写入前完成；写入在单个事务中。
+   */
+  importSnapshot(payload, options = {}) {
+    if (this._closed) throw new Error('数据库已关闭');
+    if (this._txDepth > 0) throw new AppError('不能在事务中执行导入', 400);
+    const opts = isPlainObject(options) ? options : {};
+    const resolvedMode = this._resolveImportMode(payload, opts.mode);
+    const items = this._normalizeImportPayload(payload);
+    const backup = this._createSafetyBackup();
+    const at = nowIso(this.nowFn());
+    const counts = this.withTransaction(() => {
+      let deleted = 0;
+      const keyOf = (collection, id) => `${collection}\u0000${id}`;
+      const importedKeys = new Set(items.map((item) => keyOf(item.collection, item.id)));
+      if (resolvedMode === 'replace') {
+        for (const row of this._stmt.liveRows.all()) {
+          if (!isCollection(row.collection)) continue;
+          if (importedKeys.has(keyOf(row.collection, row.id))) continue;
+          this.deleteLocalRecord(row.collection, row.id, { updatedAt: at });
+          deleted += 1;
+        }
+      }
+      let imported = 0;
+      let skipped = 0;
+      let rev = this.mode === 'server' ? this.maxRev() : 0;
+      for (const item of items) {
+        if (this.mode === 'local') {
+          this.putLocalRecord(item.collection, item.id, item.data, { updatedAt: at, dirty: true });
+        } else {
+          rev += 1;
+          this.upsertSyncedRecord(item.collection, item.id, {
+            data: item.data,
+            updatedAt: at,
+            deleted: false,
+            dirty: false,
+            rev,
+          });
+        }
+        imported += 1;
+      }
+      return { imported, skipped, deleted };
+    });
+    return {
+      ok: true,
+      mode: resolvedMode,
+      imported: counts.imported,
+      skipped: counts.skipped,
+      deleted: counts.deleted,
+      backup,
+    };
+  }
+
+  /**
+   * 从备份快照恢复 records 表（保留当前 users / sessions / local_settings）。
+   * 非法文件名 → 400；不存在 → 404；快照 quick_check 或结构校验失败 → 400（均不改当前库）。
+   */
+  restoreBackup(fileName) {
+    if (this._closed) throw new Error('数据库已关闭');
+    if (this._txDepth > 0) throw new AppError('不能在事务中执行恢复', 400);
+    if (
+      typeof fileName !== 'string' ||
+      fileName === '' ||
+      fileName !== path.basename(fileName) ||
+      fileName.includes('/') ||
+      fileName.includes('\\') ||
+      fileName.includes('..') ||
+      fileName.includes('\u0000') ||
+      !BACKUP_FILE_RE.test(fileName)
+    ) {
+      throw new AppError('备份文件名不合法', 400);
+    }
+    const backupRoot = path.resolve(this.backupDir);
+    const target = path.resolve(backupRoot, fileName);
+    if (path.dirname(target) !== backupRoot) throw new AppError('备份文件名不合法', 400);
+    let st;
+    try {
+      st = statSync(target);
+    } catch {
+      throw new AppError('备份文件不存在', 404);
+    }
+    if (!st.isFile()) throw new AppError('备份文件不存在', 404);
+
+    // 打开快照前先做只读完整性校验。
+    try {
+      this._verifyBackupSnapshot(target);
+    } catch (err) {
+      throw new AppError(`备份快照校验失败：${err?.message || err}`, 400);
+    }
+
+    // 用只读连接读取快照 records 表并校验结构（不 unlink / rename 任何文件）。
+    let restoredRows = null;
+    let snapDb = null;
+    try {
+      snapDb = new DatabaseSync(target, { readOnly: true });
+      const rows = snapDb.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev FROM records').all();
+      restoredRows = rows.map((row) => {
+        const collection = String(row.collection ?? '');
+        if (!isCollection(collection)) throw new Error(`未知集合：${collection}`);
+        const id = validateRecordId(typeof row.id === 'string' ? row.id : '');
+        if (typeof row.updated_at !== 'string' || row.updated_at === '') {
+          throw new Error(`记录 ${collection}/${id} 的 updated_at 无效`);
+        }
+        const parsed = typeof row.data === 'string' ? safeJsonParse(row.data, undefined) : undefined;
+        if (!isPlainObject(parsed)) throw new Error(`记录 ${collection}/${id} 的 data 不是合法 JSON 对象`);
+        return {
+          collection,
+          id,
+          data: parsed,
+          updatedAt: row.updated_at,
+          deleted: Number(row.deleted) === 1,
+          dirty: Number(row.dirty) === 1,
+          rev: Number(row.rev) || 0,
+        };
+      });
+    } catch (err) {
+      throw new AppError(`备份快照校验失败：${err?.message || err}`, 400);
+    } finally {
+      if (snapDb) {
+        try {
+          snapDb.close();
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
+    const backup = this._createSafetyBackup();
+    this.withTransaction(() => {
+      this.db.exec('DELETE FROM records');
+      for (const row of restoredRows) {
+        this.upsertSyncedRecord(row.collection, row.id, {
+          data: row.data,
+          updatedAt: row.updatedAt,
+          deleted: row.deleted,
+          dirty: row.dirty,
+          rev: row.rev,
+        });
+      }
+    });
+    return { ok: true, file: fileName, restored: restoredRows.length, backup };
   }
 
   // ---- 备份 ----

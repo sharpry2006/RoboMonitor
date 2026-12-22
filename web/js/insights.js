@@ -463,7 +463,7 @@ export function buildFleetQuoteText(collections = {}, options = {}) {
   const data = normalizeData(collections);
   const today = typeof options.today === 'string' && options.today ? options.today : todayISO();
   const lines = [];
-  lines.push('【RM 战情台 · 全车队采购询价单】');
+  lines.push('【RoboMonitor · 全车队采购询价单】');
   lines.push(`生成日期：${today}`);
   lines.push(`共 ${fleet.itemCount} 项 / ${fmtNumber(fleet.qty)} 件 · 明细预估 ${money2(fleet.total)} · 整批议价合计 ${money2(fleet.quotedTotal)}${fleet.savings !== 0 ? `（较明细${fleet.savings >= 0 ? '节省' : '超出'} ${money2(Math.abs(fleet.savings))}）` : ''}`);
   const byVehicle = data.vehicles.slice().sort(byOrderThenId);
@@ -554,9 +554,9 @@ export function buildTeamReport(collections = {}, summary = null, options = {}) 
   const stamp = Number.isNaN(now.getTime())
     ? today
     : `${today} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  lines.push(`# ${opts.title || 'RM 战情台 · 队伍战报'}（${today}）`);
+  lines.push(`# ${opts.title || 'RoboMonitor · 队伍战报'}（${today}）`);
   lines.push('');
-  lines.push(`> 生成时间：${stamp} · 由 RM 战情台一键生成`);
+  lines.push(`> 生成时间：${stamp} · 由 RoboMonitor 一键生成`);
   lines.push('');
 
   lines.push('## 一、队伍概览');

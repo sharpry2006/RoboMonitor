@@ -1,10 +1,10 @@
 {
-  "name": "robomaster-monitor",
+  "name": "robomonitor",
   "version": "1.0.0",
   "license": "MIT",
   "private": true,
   "type": "module",
-  "description": "RoboMaster Monitor · 战队备赛战情台（Node.js 24+，内置 node:sqlite，零 npm 依赖）",
+  "description": "RoboMonitor · RoboMaster 战队研发与协作平台（Node.js 24+，内置 node:sqlite，零 npm 依赖）",
   "engines": {
     "node": ">=24.0.0"
   },

@@ -439,6 +439,7 @@ export function createMonitorServer(options = {}) {
       body: {
         ok: true,
         service: 'robo-master-monitor',
+        brand: 'RoboMonitor',
         mode,
         version: config.version || VERSION,
         time: nowIso(now()),
@@ -453,7 +454,8 @@ export function createMonitorServer(options = {}) {
     return {
       body: {
         ok: true,
-        service: 'RoboMaster Monitor Sync Server',
+        service: 'RoboMonitor Sync Server',
+        brand: 'RoboMonitor',
         mode: 'server',
         version: config.version || VERSION,
         time: nowIso(now()),
@@ -690,6 +692,40 @@ export function createMonitorServer(options = {}) {
     });
     stream.pipe(res);
     return undefined;
+  }
+
+  /* ---------------- 数据生命周期（local 模式；认证启用后仅 admin） ---------------- */
+
+  async function handleClearSeedData({ body }) {
+    if (body !== undefined && !isPlainObject(body)) throw new AppError('请求体必须是 JSON 对象', 400);
+    const payload = isPlainObject(body) ? body : {};
+    const mode = payload.mode === undefined || payload.mode === null || payload.mode === '' ? 'seed' : payload.mode;
+    if (mode !== 'seed' && mode !== 'all') throw new AppError('mode 必须是 seed 或 all', 400);
+    if (mode === 'all' && payload.confirm !== 'CLEAR_ALL') {
+      throw new AppError("清空全部数据必须提供 confirm: 'CLEAR_ALL'", 400);
+    }
+    return { body: store.clearSeedData({ mode, team: payload.team ?? null }) };
+  }
+
+  async function handleImport({ body }) {
+    if (!isPlainObject(body)) throw new AppError('请求体必须是 JSON 对象', 400);
+    let mode;
+    const rawMode = body.mode;
+    if (rawMode !== undefined && rawMode !== null && rawMode !== '') {
+      if (rawMode === 'merge' || rawMode === 'replace') mode = rawMode;
+      else if (rawMode !== 'local' && rawMode !== 'server') {
+        // 导出 JSON 顶层的 mode: 'local'/'server' 属于元数据，不当作导入模式。
+        throw new AppError('mode 必须是 merge 或 replace', 400);
+      }
+    }
+    return { body: store.importSnapshot(body, mode === undefined ? {} : { mode }) };
+  }
+
+  async function handleRestoreBackup({ params, body }) {
+    if (!isPlainObject(body) || body.confirm !== 'RESTORE') {
+      throw new AppError("请求体必须包含 { \"confirm\": \"RESTORE\" }", 400);
+    }
+    return { body: store.restoreBackup(params.file) };
   }
 
   async function handleSyncStatus() {
@@ -1150,6 +1186,9 @@ export function createMonitorServer(options = {}) {
     { method: 'GET', path: '/api/backups', modes: ['local', 'server'], access: { local: 'user', server: 'public' }, handler: handleListBackups },
     { method: 'POST', path: '/api/backup', modes: ['local', 'server'], access: { local: 'admin', server: 'public' }, handler: handleCreateBackup },
     { method: 'GET', path: '/api/backups/:file', modes: ['local', 'server'], access: { local: 'user', server: 'public' }, handler: handleDownloadBackup },
+    { method: 'POST', path: '/api/backups/:file/restore', modes: ['local'], access: 'admin', handler: handleRestoreBackup },
+    { method: 'POST', path: '/api/data/clear-seed', modes: ['local'], access: 'admin', handler: handleClearSeedData },
+    { method: 'POST', path: '/api/import', modes: ['local'], access: 'admin', handler: handleImport },
     { method: 'GET', path: '/api/sync/status', modes: ['local'], access: 'user', handler: handleSyncStatus },
     { method: 'POST', path: '/api/sync/now', modes: ['local'], access: 'admin', handler: handleSyncNow },
     { method: 'POST', path: '/api/sync/backup', modes: ['local'], access: 'admin', handler: handleSyncBackup },
@@ -1495,7 +1534,7 @@ export function createMonitorServer(options = {}) {
       }
 
       const modeText = mode === 'local' ? 'local（本机完整应用）' : 'server（同步服务，不托管前端）';
-      logger.info(`RoboMaster Monitor ${config.version || VERSION} 已启动：${modeText}`);
+      logger.info(`RoboMonitor ${config.version || VERSION} 已启动：${modeText}`);
       logger.info(`监听地址：http://${config.host}:${actualPort}（测试/浏览器可访问 ${app.url}）`);
       logger.info(`数据目录：${config.dataDir}｜数据库：${config.dbPath}｜备份目录：${config.backupDir}`);
       if (mode === 'local') {

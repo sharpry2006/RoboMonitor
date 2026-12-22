@@ -1,5 +1,5 @@
 ﻿<#
-  RM 战情台 · 本地模式启动器
+  RoboMonitor · 本地模式启动器
   - 只监听 127.0.0.1；界面、SQLite、打印机采集、快捷启动全部在本机运行
   - 启动后自动打开默认浏览器（可用 -NoBrowser 关闭）
   - 示例：powershell -ExecutionPolicy Bypass -File scripts\start-local.ps1 -Port 8787
@@ -58,7 +58,7 @@ if (-not $NoBrowser) {
 }
 
 Write-Host ''
-Write-Host '  RM 战情台 · 本地模式' -ForegroundColor Cyan
+Write-Host '  RoboMonitor · 本地模式' -ForegroundColor Cyan
 Write-Host "  界面地址  $pageUrl" -ForegroundColor White
 Write-Host "  数据目录  $(Join-Path $root 'data')" -ForegroundColor DarkGray
 Write-Host "  Node.js   $version ($node)" -ForegroundColor DarkGray

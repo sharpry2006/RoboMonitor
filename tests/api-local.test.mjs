@@ -94,7 +94,7 @@ test('local API：health 与 bootstrap 结构、种子数据、默认设置与�
     assert.equal(boot.collections.sponsors.length, 5);
     assert.deepEqual(boot.collections.printJobs, []);
     assert.deepEqual(boot.collections.printers, []);
-    assert.equal(boot.collections.settings[0].teamName, 'RM 战情台');
+    assert.equal(boot.collections.settings[0].teamName, '示例战队');
     assert.deepEqual(boot.collections.vehicles.map((v) => v.id), ['veh-hero', 'veh-infantry', 'veh-sentry', 'veh-engineer', 'veh-air']);
     // 种子记录不含 updatedAt 等内部字段
     assert.equal('updatedAt' in boot.collections.vehicles[0], false);
@@ -848,7 +848,7 @@ test('local API：bot/query 与 OneBot webhook（注入 fetchImpl，不访问真
     assert.equal(res.status, 200);
     assert.equal(res.json.ok, true);
     assert.equal(res.json.intent, 'progress');
-    assert.ok(res.json.reply.includes('【RM 战情台 · 队伍总览】'));
+    assert.ok(res.json.reply.includes('【RoboMonitor · 队伍总览】'));
     assert.ok(res.json.reply.includes('总进度：60%'));
     assert.ok(res.json.reply.length <= 1800);
     assert.equal(res.json.reply.includes('**'), false);
@@ -856,7 +856,7 @@ test('local API：bot/query 与 OneBot webhook（注入 fetchImpl，不访问真
     res = await httpJson(ctx.base, 'POST', '/api/bot/query', { body: { text: '' } });
     assert.equal(res.status, 200);
     assert.equal(res.json.intent, 'help');
-    assert.ok(res.json.reply.includes('【RM 战情台 · 帮助】'));
+    assert.ok(res.json.reply.includes('【RoboMonitor · 帮助】'));
 
     res = await httpJson(ctx.base, 'POST', '/api/bot/query', { body: { text: 123 } });
     assert.equal(res.status, 400);
@@ -880,7 +880,7 @@ test('local API：bot/query 与 OneBot webhook（注入 fetchImpl，不访问真
     assert.equal(res.status, 200);
     assert.equal(res.json.ok, true);
     assert.equal(res.json.handled, true);
-    assert.ok(res.json.reply.includes('【RM 战情台 · 财务】'));
+    assert.ok(res.json.reply.includes('【RoboMonitor · 财务】'));
     assert.equal(onebotCalls.length, 1);
     assert.equal(onebotCalls[0].url, 'http://onebot.invalid/send_private_msg');
     assert.equal(onebotCalls[0].init.headers.Authorization, 'Bearer ob-local-token');
@@ -900,7 +900,7 @@ test('local API：bot/query 与 OneBot webhook（注入 fetchImpl，不访问真
       },
     });
     assert.equal(res.json.handled, true);
-    assert.ok(res.json.reply.includes('【RM 战情台 · 打印机】'));
+    assert.ok(res.json.reply.includes('【RoboMonitor · 打印机】'));
     assert.equal(onebotCalls.length, 2);
     assert.equal(onebotCalls[1].url, 'http://onebot.invalid/send_group_msg');
     assert.deepEqual(onebotCalls[1].body, { group_id: 100, message: res.json.reply });

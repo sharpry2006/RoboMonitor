@@ -1,7 +1,7 @@
 {
-  "name": "RM 战情台 · RoboMaster Progress Hub",
-  "short_name": "RM 战情台",
-  "description": "RoboMaster 战队研发、预算、队员、制造与打印机全流程可视化",
+  "name": "RoboMonitor · RoboMaster 战队协作与研发平台",
+  "short_name": "RoboMonitor",
+  "description": "RoboMaster 战队研发、预算、队员、制造与打印机全流程协作与可视化",
   "lang": "zh-CN",
   "start_url": "/#/dashboard",
   "scope": "/",

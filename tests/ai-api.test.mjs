@@ -87,7 +87,7 @@ test('AI API（local）：manifest / snapshot / ETag / report / query / apply �
     res = await httpJson(ctx.base, 'GET', '/api/ai/report');
     assert.equal(res.status, 200);
     assert.equal(res.json.format, 'markdown');
-    assert.ok(res.json.markdown.includes('# RM 战情台 · 队伍战报'));
+    assert.ok(res.json.markdown.includes('# RoboMonitor · 队伍战报'));
     assert.ok(res.json.markdown.includes('## 五、采购与报价'));
     assert.ok(res.json.markdown.includes('英雄 H1'));
     assert.ok(res.json.markdown.startsWith('#'));

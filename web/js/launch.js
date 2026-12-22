@@ -15,7 +15,7 @@ export async function launchShortcut(target) {
   if (target !== 'forum' && !launch[target]?.found) {
     openModal({
       title: `未找到 ${label}`,
-      subtitle: '请告诉战情台它安装在哪里',
+      subtitle: '请告诉 RoboMonitor 它安装在哪里',
       iconName: 'folder',
       size: 'sm',
       body: `<p class="muted" style="line-height:1.7">可以在「设置 → 本地快捷启动」中填写 ${escapeHTML(label)} 的完整路径，或重新自动检测。快捷启动只在本地执行，不会上传服务器。</p>`,

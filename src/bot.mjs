@@ -89,7 +89,7 @@ function listLine(prefix, items, emptyText, max = 6) {
 
 export function renderHelp() {
   return [
-    '【RM 战情台 · 帮助】',
+    '【RoboMonitor · 帮助】',
     '可用指令（也可直接发送关键词）：',
     '/rm 进度 —— 队伍与车辆总览',
     '/rm 车辆 —— 各车进度与负责人',
@@ -108,7 +108,7 @@ export function renderProgress(summary) {
   const groups = team.groups;
   const tasks = summary.tasks;
   const budget = summary.budget;
-  const lines = ['【RM 战情台 · 队伍总览】'];
+  const lines = ['【RoboMonitor · 队伍总览】'];
   lines.push(`队伍：${team.teamName || '未命名队伍'}${team.season ? `（${team.season}）` : ''}`);
   lines.push(`目标：${team.goal || '未设置'}`);
   if (team.motto) lines.push(`格言：${team.motto}`);
@@ -136,7 +136,7 @@ export function renderProgress(summary) {
 
 export function renderVehicles(summary) {
   const memberById = memberMaps(summary);
-  const lines = ['【RM 战情台 · 车辆进度】'];
+  const lines = ['【RoboMonitor · 车辆进度】'];
   const groups = summary.team.groups;
   lines.push(
     `队伍总进度 ${pct(summary.team.overall)}（机械 ${pct(groups.mechanical)}｜电控 ${pct(groups.electrical)}｜算法 ${pct(groups.algorithm)}｜硬件 ${pct(groups.hardware)}）`,
@@ -159,7 +159,7 @@ export function renderFinance(summary) {
   const b = summary.budget;
   const memberById = memberMaps(summary);
   const catName = new Map((b.categories || []).map((c) => [c.id, c.name || c.id]));
-  const lines = ['【RM 战情台 · 财务】'];
+  const lines = ['【RoboMonitor · 财务】'];
   lines.push(`预算总额：${formatMoney(b.total)}`);
   lines.push(
     `已用：${formatMoney(b.used)}（入账支出 ${formatMoney(b.spent)} + 在途报销 ${formatMoney(b.pending)}），执行率 ${pct(b.executionRate)}`,
@@ -210,7 +210,7 @@ export function renderFinance(summary) {
 export function renderPrinters(summary) {
   const p = summary.printers;
   const jobs = summary.printJobs;
-  const lines = ['【RM 战情台 · 打印机】'];
+  const lines = ['【RoboMonitor · 打印机】'];
   lines.push(`设备：共 ${p.total} 台，在线 ${p.online} 台，打印中 ${p.printing} 台`);
   if (p.items.length === 0) {
     lines.push('暂无打印机数据（可在本机通过 CSV 导入或 MQTT 采集）。');
@@ -253,7 +253,7 @@ export function renderPrinters(summary) {
 
 export function renderMembers(summary) {
   const members = summary.members;
-  const lines = ['【RM 战情台 · 队员】'];
+  const lines = ['【RoboMonitor · 队员】'];
   if (members.length === 0) {
     lines.push('暂无队员数据。');
     return lines.join('\n');
@@ -273,7 +273,7 @@ export function renderMembers(summary) {
 export function renderProjects(summary) {
   const p = summary.projects;
   const memberById = memberMaps(summary);
-  const lines = ['【RM 战情台 · 额外项目】'];
+  const lines = ['【RoboMonitor · 额外项目】'];
   lines.push(
     `共 ${p.count} 个｜平均进度 ${pct(p.avgProgress)}｜预算合计 ${formatMoney(p.totalBudget)}｜已支出 ${formatMoney(p.totalSpent)}`,
   );
@@ -291,7 +291,7 @@ export function renderProjects(summary) {
 
 export function renderSponsors(summary) {
   const s = summary.sponsors;
-  const lines = ['【RM 战情台 · 赞助】'];
+  const lines = ['【RoboMonitor · 赞助】'];
   lines.push(
     `承诺总额：${formatMoney(s.committed)}｜已到账：${formatMoney(s.received)}｜到账率 ${pct(s.collectionRate)}`,
   );
@@ -310,7 +310,7 @@ export function renderSponsors(summary) {
 
 export function renderManufacturers(summary) {
   const m = summary.manufacturers;
-  const lines = ['【RM 战情台 · 加工商】'];
+  const lines = ['【RoboMonitor · 加工商】'];
   lines.push(
     `共 ${m.count} 家｜平均评分 ${m.avgRating}｜平均准时率 ${pct(m.avgOnTime)}｜累计订单 ${m.orderCount} 单｜累计金额 ${formatMoney(m.totalAmount)}`,
   );
@@ -430,7 +430,7 @@ export async function handleOneBotEvent(event, { config = {}, store, logger = nu
     reply = buildReply(text, collections, { now: now() }).reply;
   } catch (err) {
     logger?.warn(`机器人生成回复失败：${err?.message || err}`);
-    reply = '【RM 战情台】暂时无法读取数据，请稍后再试。';
+    reply = '【RoboMonitor】暂时无法读取数据，请稍后再试。';
   }
   await sendOneBotReply(event, reply, { config, logger, fetchImpl });
   return { ok: true, handled: true, reply };

@@ -7,7 +7,7 @@ const TODAY = '2026-12-20';
 
 test('computeSummary：种子数据车辆与队伍进度口径', () => {
   const summary = computeSummary(buildSeedCollections(), { today: TODAY });
-  assert.equal(summary.team.teamName, 'RM 战情台');
+  assert.equal(summary.team.teamName, '示例战队');
   assert.equal(summary.team.season, '2027 赛季');
   assert.equal(summary.team.goal, '区域赛 · 八强');
   assert.equal(summary.team.motto, '把每一次迭代，变成赛场上的确定性。');
