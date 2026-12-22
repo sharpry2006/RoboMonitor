@@ -19,7 +19,8 @@ yarn-error.log*
 !.env.example
 
 # 截图：根目录 screenshots/ 不入库；需要保留的截图放 docs/screenshots/
-screenshots/
+/screenshots/
+!docs/screenshots/
 
 # 编辑器 / 系统临时文件
 .idea/

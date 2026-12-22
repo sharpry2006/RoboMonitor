@@ -46,11 +46,11 @@
 | --- | --- |
 | ![队员进度](docs/screenshots/members-dark.png) | ![打印机](docs/screenshots/printers-dark.png) |
 
-| 加工商 / 赞助商 | 设置与系统 |
+| 加工商汇总 | 赞助商汇总 |
 | --- | --- |
-| ![加工商](docs/screenshots/manufacturers-dark.png) | ![设置](docs/screenshots/settings-dark.png) |
+| ![加工商](docs/screenshots/manufacturers-dark.png) | ![赞助商](docs/screenshots/sponsors-dark.png) |
 
-> 截图由 `scripts/ui-audit.mjs` 在本机真实运行的服务上生成（2026-12-20，1480px 视口，深色主题；`docs/screenshots/*-light.png` 为浅色主题）。浅色主题可在右上角切换。
+> 截图由 `scripts/ui-audit.mjs` 在本机临时服务上生成（2026-12-22，1480×1020 视口，深色主题；`docs/screenshots/*-light.png` 为浅色主题）。浅色主题可在右上角切换。
 
 ## 快速开始
 
