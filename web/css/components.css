@@ -12,7 +12,7 @@
   border-radius: var(--r-lg);
   border: 1px solid var(--stroke);
   background: var(--surface-2);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 
 .card.pad {
@@ -138,15 +138,15 @@
 }
 
 .btn.primary {
-  background: var(--accent);
-  border-color: transparent;
+  background: var(--accent-fill, var(--accent));
+  border-color: color-mix(in srgb, var(--accent-fill, var(--accent)) 80%, #fff 12%);
   color: var(--on-accent);
-  font-weight: 650;
-  box-shadow: none;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .btn.primary:hover {
-  background: var(--accent-hover);
+  background: var(--accent-fill-hover, var(--accent-hover));
   border-color: transparent;
 }
 
@@ -282,6 +282,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex: none;
+  max-width: 100%;
   height: 20px;
   padding: 0 7px;
   border-radius: var(--r-xs);
@@ -674,10 +676,11 @@ button.chip.active,
 .kpi::after {
   content: "";
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 12px auto 12px 0;
   width: 2px;
+  border-radius: 0 2px 2px 0;
   background: var(--kpi-color, var(--accent));
-  opacity: 0.65;
+  opacity: 0.4;
 }
 
 .kpi-label {
@@ -1879,6 +1882,14 @@ button.chip.active,
 }
 
 @media (max-width: 640px) {
+  .card-head {
+    flex-wrap: wrap;
+  }
+
+  .card-head > div {
+    min-width: 0;
+  }
+
   .viz-split {
     grid-template-columns: minmax(0, 1fr);
   }

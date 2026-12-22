@@ -417,6 +417,11 @@ body.has-app-bg .auth-screen {
   pointer-events: none;
 }
 
+.auth-cancel {
+  width: 100%;
+  height: 36px;
+}
+
 /* ---- Loading / single-card states ---- */
 
 .auth-loading-logo {

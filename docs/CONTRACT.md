@@ -309,7 +309,7 @@ server 模式除 `/api/health`、`/` 外，所有 `/api/**` 都要求 `Authoriza
   "solidworksPath": "",
   "bambuStudioPath": "",
   "forumUrl": "https://bbs.robomaster.com",
-  "bambuDataDir": "D:\\Fishdsh\\bambu-auto-notify\\bambu-auto-notify\\data",
+  "bambuDataDir": "",
   "bambuAutoImport": true,
   "bambuMqttEnabled": true,
   "dashboardLayout": null
@@ -321,7 +321,7 @@ server 模式除 `/api/health`、`/` 外，所有 `/api/**` 都要求 `Authoriza
 - `dashboardLayout`：本机看板布局与自定义组件配置，只保存于本地 `local_settings`，不进入任何同步集合。允许 `null` 或 `{version:1, activePresetId, presets:[{id, name, widgets:[...]}]}`：`activePresetId` 非空字符串；`presets` 为非空数组且长度 1–6；每个 preset 含非空字符串 `id`/`name` 与 `widgets` 数组（长度 ≤ 40）；每个组件为对象且 `span ∈ {3,4,5,6,8,12}`；整体 JSON 序列化 UTF-8 字节 ≤ 32768。类型非法或超限返回 `400`；解析已存脏值时非法则回退 `null`。
 - `PUT /api/local-settings` 要校验类型：端口式字段非负整数、URL 可空 http(s)、路径字符串；未知键忽略。变更 `bambu*` 后调用打印机服务 `reload()`；变更同步配置后立即尝试同步。
 - 路径/密钥只在本地库保存，不进入任何同步集合。
-- 外观个性化（背景预设/本地背景图、强调色、界面密度）保存在浏览器 `localStorage['rm.appearance.v1']`，属于纯浏览器偏好，不经后端、不进入 `localSettings`、同步或导出；清理站点数据或「恢复默认」可重置。
+- 外观个性化（5 套艺术风格皮肤 `standard`/`shinkawa`/`cyberpunk`/`sketch`/`impasto` 及 105 枚纯内联 SVG 视觉资产、背景预设/本地背景图、强调色、界面密度）保存在浏览器 `localStorage['rm.appearance.v1']`（另有 `rm-skin` 首屏防闪烁镜像）；**上传的背景图片（dataURL）绝不离开浏览器、不进入任何后端接口**；登录用户的非图片偏好（皮肤/强调色/密度/背景预设参数）会防抖同步至 `/api/me/prefs`。清理站点数据或「恢复默认」可重置。
 
 ### 4.6 AI 分析接口（多 Agent 协作，local/server 均可用）
 
@@ -456,7 +456,7 @@ RM_ONEBOT_WEBHOOK_TOKEN=        可选，未设时回退 RM_BOT_TOKEN / RM_SYNC_
 RM_TZ=Asia/Shanghai
 ```
 
-- 静态文件：local 模式从 `web/` 提供 `/`（`index.html`）、`/css/*`、`/js/*`、`/assets/*`、`/manifest.webmanifest`。防目录穿越；未知非 API 路径返回 404；`/api/*` 永远 JSON。设置 `Content-Type`，文本启用 gzip（`Accept-Encoding` 含 gzip 且 > 1KB 时）。`index.html`、JS、CSS 使用 `Cache-Control: no-cache`，图片可缓存。
+- 静态文件：local 模式从 `web/` 提供 `/`（`index.html`）、`/css/*`、`/js/*`、`/assets/*`、`/manifest.webmanifest`。防目录穿越；未知非 API 路径返回 404；`/api/*` 永远 JSON。设置 `Content-Type`，内存缓存（128 项、按 `mtimeMs/size` 失效），输出弱 `ETag` 支持 `If-None-Match` → `304`（可压缩资源均带 `Vary: Accept-Encoding`），文本启用 gzip（`Accept-Encoding` 含 gzip 且 > 1KB 时）。`index.html`、JS、CSS 使用 `Cache-Control: no-cache`，图片可缓存。
 - 优雅退出：`SIGINT`/`SIGTERM` 停止定时器、打印机连接、同步，关闭数据库。
 - 日志：`[2026-12-20T06:00:00.000Z] [INFO] ...`；不得打印 token、access_code、app_secret。
 - 未捕获异常和未处理 Promise 拒绝需记录并保持服务可用（除非数据库无法打开）。

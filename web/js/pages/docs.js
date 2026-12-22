@@ -2610,7 +2610,7 @@ export async function render(root, ctx) {
       <div class="docs-move-current">${icon('file', 14)}<span class="docs-move-label">当前路径</span><code>${escapeHTML(currentPath)}</code></div>
       <div class="form-grid">
         <div class="field full" data-field-wrap="title">
-          <label class="field-label" for="docs-move-title"><span>标题<span class="req">*</span></span><span class="hint">修改标题会重命名文件</span></label>
+          <label class="field-label" for="docs-move-title"><span>标题<span class="req">*</span></span><span class="hint">仅更新标题元数据，不改变文件路径以免破坏链接</span></label>
           <input class="input" id="docs-move-title" type="text" maxlength="120" value="${escapeHTML(S.draft.title)}" autocomplete="off" autofocus>
           <div class="field-error">请填写文档标题</div>
         </div>
@@ -2620,7 +2620,7 @@ export async function render(root, ctx) {
           <datalist id="docs-move-folders">${folderDatalist}</datalist>
         </div>
       </div>
-      <p class="docs-move-note">${icon('info', 13)}<span>保存后，文档路径会随标题 / 文件夹自动更新${S.storage?.kind === 'folder' ? '，本地文件夹中的真实 .md 文件也会被移动 / 重命名' : ''}。</span></p>
+      <p class="docs-move-note">${icon('info', 13)}<span>修改标题仅更新文档标题元数据，不改变文件路径以免破坏链接；调整文件夹可移动文件位置${S.storage?.kind === 'folder' ? '，本地文件夹中的真实 .md 文件也会被移动' : ''}。</span></p>
     </form>`;
     pageModalOpen = true;
     openModal({

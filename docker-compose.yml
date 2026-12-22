@@ -25,6 +25,8 @@ services:
       RM_SYNC_TOKEN: "${RM_SYNC_TOKEN:?请在 .env 中设置 RM_SYNC_TOKEN（同步接口令牌）}"
       # 可选：QQ 机器人查询独立令牌（未设时回退 RM_SYNC_TOKEN）
       RM_BOT_TOKEN: "${RM_BOT_TOKEN:-}"
+      # 可选：AI 分析接口独立令牌（未设时回退 RM_BOT_TOKEN → RM_SYNC_TOKEN）
+      RM_AI_TOKEN: "${RM_AI_TOKEN:-}"
       # 可选：OneBot 11 HTTP API（用于 /api/bot/onebot 回复消息）
       RM_ONEBOT_API_URL: "${RM_ONEBOT_API_URL:-}"
       RM_ONEBOT_TOKEN: "${RM_ONEBOT_TOKEN:-}"

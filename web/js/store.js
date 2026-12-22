@@ -30,13 +30,21 @@ export const state = {
   auth: null,
   seasons: [],
   activeSeasonId: DEFAULT_SEASON_ID,
-  viewSeasonId: DEFAULT_SEASON_ID,
+  viewSeasonId: '',
   viewSeasonName: '',
   viewingArchive: false,
 };
 
 let lastActiveSeasonId = '';
 let lastBootstrapSig = '';
+
+function stableSig(value) {
+  if (value === undefined) return 'null';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${Array.from(value, (item) => (item === undefined ? 'null' : stableSig(item))).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableSig(value[k])}`).join(',')}}`;
+}
 
 function normalizeBootstrap(res) {
   if (!res || typeof res !== 'object') throw new Error('服务返回了无法识别的数据');
@@ -147,7 +155,7 @@ function recomputeView() {
 function applyBootstrap(res) {
   const raw = normalizeBootstrap(res);
   const nextSettings = res.localSettings || res.settings || {};
-  const sig = JSON.stringify([raw, nextSettings, res.capabilities || {}, res.mode || 'local']);
+  const sig = stableSig([raw, nextSettings, res.capabilities || {}, res.mode || 'local']);
   const changed = sig !== lastBootstrapSig;
   lastBootstrapSig = sig;
   state.mode = res.mode || 'local';

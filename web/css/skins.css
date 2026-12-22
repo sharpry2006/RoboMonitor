@@ -1,0 +1,1302 @@
+/* ==========================================================================
+   RM 战情台 · 可切换艺术风格 / 主题皮肤与丰富装饰视觉元素
+   - standard  ：默认现代工作台（Obsidian-Slate / Alabaster-Paper）
+   - shinkawa  ：锋墨机甲（暖白碎墨剪影 · 藏青机甲 · 猩红「!」警示 · 致敬用户壁纸）
+   - cyberpunk ：赛博朋克多彩光效（斜切玻璃 HUD · 多光谱霓虹 · 扫描光束）
+   - sketch    ：手绘简约线稿（暖米速写纸 · 钢笔描边 · 荧光笔 · 和纸胶带）
+   - impasto   ：繁复厚涂彩绘（亚麻画布厚涂 · 烫金浮雕画框 · 火漆印章）
+   完全离线自包含，仅使用本地 /assets/themes/*-hero.jpg 与纯 CSS/SVG。
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   0. 共享：皮肤专属彩色图标、吉祥物、标题徽记、分割条、空态与外观卡角标
+   -------------------------------------------------------------------------- */
+
+:root {
+  --sa-sk-ink: #142336;
+  --sa-sk-ink2: #253d59;
+  --sa-sk-paper: #fbf7ee;
+  --sa-sk-wash: #e6dcc8;
+  --sa-sk-red: #cf242b;
+  --sa-sk-teal: #28636d;
+  --sa-sk-ochre: #c97a2b;
+  --sa-sk-gold: #d9a441;
+  --sa-sk-slate: #3a5d82;
+  --sa-sc-ink: #2c2722;
+  --sa-sc-paper: #fcfaf3;
+  --sa-st-surface: #ffffff;
+}
+
+html[data-theme="dark"] {
+  --sa-st-surface: #1e2430;
+}
+
+.sidebar-status-mark[data-skin-mascot] {
+  width: 38px;
+  height: 38px;
+  padding: 1px;
+  background: transparent;
+  border: 0;
+  flex: none;
+}
+
+.sidebar-status-mark[data-skin-mascot] svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 品牌区微徽记 */
+.brand-mark-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+
+.brand-mark-wrap .brand-mark {
+  width: 36px;
+  height: 36px;
+}
+
+.brand-skin-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.28));
+}
+
+.brand-skin-badge svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 侧栏 15 枚专属彩色小图标 */
+.nav-item .nav-ico {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  transition: transform 0.18s ease, filter 0.18s ease;
+}
+
+.nav-item .nav-ico svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.nav-item:hover .nav-ico {
+  transform: translateY(-0.5px) scale(1.07);
+}
+
+.nav-item.active .nav-ico {
+  transform: scale(1.08);
+}
+
+/* 页面标题旁装饰徽记与底部分割条 */
+.page-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.page-head-spot {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  pointer-events: none;
+  transition: transform 0.25s ease;
+}
+
+.page-head-spot svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.page-head-divider {
+  flex: 0 0 100%;
+  width: 100%;
+  height: 10px;
+  margin-top: 2px;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.page-head-divider svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 空态场景插画 */
+.empty-art {
+  width: 128px;
+  height: 96px;
+  margin: 0 auto 10px;
+  display: grid;
+  place-items: center;
+}
+
+.empty-art svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 外观切换 5 卡片：微徽记与主题色卡条 */
+.ap-skin-thumb {
+  position: relative;
+  overflow: hidden;
+}
+
+.ap-skin-spot {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 24px;
+  height: 24px;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.35));
+}
+
+.ap-skin-spot svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ap-skin-palette {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 3px;
+}
+
+.ap-skin-palette i {
+  display: inline-block;
+  width: 10px;
+  height: 5px;
+  border-radius: 2px;
+  border: 1px solid rgba(128, 128, 128, 0.28);
+}
+
+.ap-skin-card[data-skin-id="standard"] .ap-skin-thumb {
+  background: linear-gradient(135deg, #eef2ff 0%, #dbeafe 42%, #d1fae5 76%, #fef3c7 100%);
+  border-color: rgba(99, 102, 241, 0.45);
+}
+
+html[data-theme="dark"] .ap-skin-card[data-skin-id="standard"] .ap-skin-thumb {
+  background: linear-gradient(135deg, #171c2b 0%, #1d2c44 45%, #123338 80%, #2a2438 100%);
+}
+
+/* 卡片角标微装饰通用位 */
+.skin-card-corner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.skin-card-corner svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 页面标题右上角皮肤角标（pageHead() 挂载） */
+.page-head {
+  position: relative;
+  padding-right: 26px;
+}
+
+.page-head > .skin-card-corner {
+  top: -2px;
+  right: 0;
+  left: auto;
+  width: 22px;
+  height: 22px;
+  opacity: 0.92;
+}
+
+/* --------------------------------------------------------------------------
+   0.1 STANDARD · 现代工作台（Linear / Notion 精致双色质感与柔和光晕）
+   -------------------------------------------------------------------------- */
+
+html:not([data-skin]) .card,
+html:not([data-skin]) .dash-card,
+html:not([data-skin]) .widget-card {
+  background-image: linear-gradient(180deg, rgba(99, 102, 241, 0.03) 0%, transparent 48px);
+}
+
+html:not([data-skin]) .widget-card:has(.dash-hero),
+html:not([data-skin]) .dash-card:has(.dash-hero) {
+  position: relative;
+  border-top: 2px solid transparent;
+  background:
+    linear-gradient(var(--surface-2), var(--surface-2)) padding-box,
+    linear-gradient(95deg, #6366f1 0%, #0ea5e9 45%, #10b981 100%) border-box;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 8px 28px rgba(15, 23, 42, 0.08);
+}
+
+html:not([data-skin])[data-theme="dark"] .widget-card:has(.dash-hero),
+html:not([data-skin])[data-theme="dark"] .dash-card:has(.dash-hero) {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 10px 30px rgba(0, 0, 0, 0.34);
+}
+
+html:not([data-skin]) .topbar {
+  border-bottom: 1px solid var(--stroke);
+  box-shadow: 0 1px 0 rgba(99, 102, 241, 0.08);
+}
+
+html:not([data-skin]) .page-head-spot:hover {
+  transform: rotate(6deg) scale(1.06);
+}
+
+html:not([data-skin]) .nav-item.active {
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0.12), rgba(6, 182, 212, 0.06));
+}
+
+html:not([data-skin]) .nav-item.active::before {
+  background: linear-gradient(to bottom, #6366f1, #06b6d4);
+}
+
+/* --------------------------------------------------------------------------
+   0.5 SHINKAWA · 锋墨机甲（暖白碎墨剪影 · 藏青重装 · 猩红「!」）
+   -------------------------------------------------------------------------- */
+
+html[data-skin="shinkawa"] {
+  --font-display: "Bahnschrift", "Segoe UI Variable Display", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+
+  --bg: #fbf7ee;
+  --surface-1: #f5f0e4;
+  --surface-2: #fdfaf3;
+  --surface-3: #efe9dc;
+  --surface-4: #e4ddcd;
+
+  --text: #122031;
+  --text-2: #3a4c63;
+  --text-3: #647488;
+
+  --accent: #cf242b;
+  --accent-hover: #ad1c22;
+  --accent-fill: #cf242b;
+  --accent-fill-hover: #ad1c22;
+  --on-accent: #fffaf3;
+  --accent-soft: rgba(207, 36, 43, 0.09);
+  --accent-softer: rgba(207, 36, 43, 0.045);
+  --stroke-accent: rgba(207, 36, 43, 0.42);
+
+  --violet: #355070;
+  --cyan: #1f4e70;
+  --pink: #a23b4e;
+  --amber: #b35a1d;
+  --success: #1f6b56;
+  --warning: #b35a1d;
+  --danger: #cf242b;
+
+  --stroke: rgba(20, 35, 54, 0.16);
+  --stroke-strong: rgba(20, 35, 54, 0.34);
+  --track: rgba(20, 35, 54, 0.09);
+  --track-strong: rgba(20, 35, 54, 0.16);
+  --grid-line: rgba(20, 35, 54, 0.08);
+
+  --r-xs: 2px;
+  --r-sm: 2px;
+  --r-md: 3px;
+  --r-lg: 3px;
+  --r-xl: 4px;
+
+  --shadow-card: 0 2px 10px rgba(18, 32, 49, 0.06);
+  --shadow-flyout: 0 12px 30px rgba(18, 32, 49, 0.16);
+
+  --cat-mechanical: #17273b;
+  --cat-electrical: #cf242b;
+  --cat-algorithm: #35557a;
+  --cat-hardware: #28636d;
+  --cat-operations: #8b3a46;
+
+  --sa-sk-ink: #142336;
+  --sa-sk-ink2: #253d59;
+  --sa-sk-paper: #fbf7ee;
+  --sa-sk-wash: #e6dcc8;
+  --sa-sk-red: #cf242b;
+  --sa-sk-teal: #28636d;
+  --sa-sk-ochre: #c97a2b;
+  --sa-sk-gold: #d9a441;
+  --sa-sk-slate: #3a5d82;
+}
+
+html[data-skin="shinkawa"][data-theme="dark"] {
+  --bg: #0f1622;
+  --surface-1: #0c121c;
+  --surface-2: #141e2e;
+  --surface-3: #1b273b;
+  --surface-4: #24334c;
+  --text: #f3efe6;
+  --text-2: #bac6d6;
+  --text-3: #8090a6;
+  --stroke: rgba(243, 239, 230, 0.16);
+  --stroke-strong: rgba(243, 239, 230, 0.32);
+  --track: rgba(243, 239, 230, 0.10);
+  --accent: #ef3a42;
+  --accent-fill: #d42a31;
+  --cat-mechanical: #8fb4d9;
+  --cat-electrical: #ef3a42;
+  --cat-algorithm: #7a9ec2;
+  --cat-hardware: #63b3b8;
+  --cat-operations: #d97b86;
+
+  --sa-sk-ink: #e8e3d6;
+  --sa-sk-ink2: #9eb6d1;
+  --sa-sk-paper: #141e2e;
+  --sa-sk-wash: #22324a;
+  --sa-sk-red: #ff4752;
+  --sa-sk-teal: #4ec4c8;
+  --sa-sk-ochre: #e89b48;
+  --sa-sk-gold: #f0c25c;
+  --sa-sk-slate: #7ba6d4;
+}
+
+html[data-skin="shinkawa"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 680px 420px at 88% 12%, rgba(23, 39, 59, 0.055), transparent 62%),
+    radial-gradient(ellipse 520px 360px at 14% 92%, rgba(207, 36, 43, 0.045), transparent 60%),
+    repeating-linear-gradient(-45deg, transparent 0 38px, rgba(20, 35, 54, 0.015) 38px 39px),
+    var(--bg);
+}
+
+html[data-skin="shinkawa"] .sidebar {
+  background: var(--surface-1);
+  border-right: 1.5px solid var(--stroke-strong);
+}
+
+html[data-skin="shinkawa"] .topbar {
+  background: var(--surface-2);
+  border-bottom: 1.5px solid var(--stroke-strong);
+  box-shadow: inset 0 -2px 0 rgba(207, 36, 43, 0.22);
+}
+
+html[data-skin="shinkawa"] .nav-item {
+  border-radius: 0;
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
+}
+
+html[data-skin="shinkawa"] .nav-item.active {
+  background: #142336;
+  color: #fbf7ee;
+  font-weight: 600;
+}
+
+html[data-skin="shinkawa"][data-theme="dark"] .nav-item.active {
+  background: rgba(239, 58, 66, 0.20);
+  color: #ffffff;
+}
+
+html[data-skin="shinkawa"] .nav-item.active .nav-ico {
+  filter: drop-shadow(0 0 4px rgba(239, 58, 66, 0.45));
+}
+
+html[data-skin="shinkawa"] .nav-item.active::before {
+  width: 3px;
+  height: 100%;
+  border-radius: 0;
+  background: #cf242b;
+}
+
+html[data-skin="shinkawa"] .nav-item.active::after {
+  content: "!";
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 13px;
+  color: #ef3a42;
+  margin-left: 4px;
+}
+
+html[data-skin="shinkawa"] .nav-item.active .nav-count {
+  background: rgba(239, 58, 66, 0.24);
+  color: #fff;
+}
+
+html[data-skin="shinkawa"] .card,
+html[data-skin="shinkawa"] .dash-card,
+html[data-skin="shinkawa"] .widget-card,
+html[data-skin="shinkawa"] .fin-hero,
+html[data-skin="shinkawa"] .fin-kpi,
+html[data-skin="shinkawa"] .mem-kpi,
+html[data-skin="shinkawa"] .ms-kpi,
+html[data-skin="shinkawa"] .ms-card,
+html[data-skin="shinkawa"] .viz-card {
+  position: relative;
+  border: 1px solid var(--stroke);
+  border-top: 2px solid var(--stroke-strong);
+  border-radius: 2px;
+  box-shadow: var(--shadow-card);
+  background-image: linear-gradient(135deg, rgba(207, 36, 43, 0.04) 0 8px, transparent 8px);
+}
+
+html[data-skin="shinkawa"] .card::after,
+html[data-skin="shinkawa"] .fin-kpi::after,
+html[data-skin="shinkawa"] .mem-kpi::after,
+html[data-skin="shinkawa"] .ms-kpi::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  background: linear-gradient(225deg, #cf242b 0 4px, transparent 4px);
+  opacity: 0.72;
+}
+
+html[data-skin="shinkawa"] .widget-card:has(.dash-hero),
+html[data-skin="shinkawa"] .dash-card:has(.dash-hero) {
+  position: relative;
+  overflow: hidden;
+  padding: 22px 26px;
+  border: 1.5px solid #162538;
+  border-left: 4px solid #cf242b;
+  background-color: #fbf7ee;
+  background-image: none;
+}
+
+html[data-skin="shinkawa"] .widget-card:has(.dash-hero)::after,
+html[data-skin="shinkawa"] .dash-card:has(.dash-hero)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: url('/assets/themes/shinkawa-hero.jpg') center 52% / cover no-repeat;
+  mix-blend-mode: multiply;
+  opacity: 0.42;
+}
+
+html[data-skin="shinkawa"][data-theme="dark"] .widget-card:has(.dash-hero),
+html[data-skin="shinkawa"][data-theme="dark"] .dash-card:has(.dash-hero) {
+  background-color: #141e2e;
+  border-color: rgba(243, 239, 230, 0.25);
+  border-left-color: #ef3a42;
+}
+
+html[data-skin="shinkawa"][data-theme="dark"] .widget-card:has(.dash-hero)::after,
+html[data-skin="shinkawa"][data-theme="dark"] .dash-card:has(.dash-hero)::after {
+  opacity: 0.26;
+  filter: invert(1) contrast(1.1);
+  mix-blend-mode: screen;
+}
+
+html[data-skin="shinkawa"] .dash-hero-visual {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-skin="shinkawa"] .dash-hero-visual .ring {
+  background: rgba(251, 247, 238, 0.88);
+  border-radius: 50%;
+}
+
+html[data-skin="shinkawa"][data-theme="dark"] .dash-hero-visual .ring {
+  background: rgba(20, 30, 46, 0.88);
+}
+
+html[data-skin="shinkawa"] .dash-groups {
+  position: relative;
+  z-index: 1;
+  padding: 12px 14px;
+  background: rgba(251, 247, 238, 0.88);
+  border: 1px solid rgba(20, 35, 54, 0.22);
+  border-right: 3px solid #162538;
+}
+
+html[data-skin="shinkawa"][data-theme="dark"] .dash-groups {
+  background: rgba(15, 22, 34, 0.86);
+  border-color: rgba(243, 239, 230, 0.22);
+  border-right-color: #ef3a42;
+}
+
+html[data-skin="shinkawa"] .dash-hero-kicker {
+  color: #cf242b;
+  letter-spacing: 0.16em;
+  font-weight: 700;
+}
+
+html[data-skin="shinkawa"] .dash-hero-name,
+html[data-skin="shinkawa"] .page-title {
+  letter-spacing: -0.02em;
+  font-weight: 800;
+}
+
+html[data-skin="shinkawa"] .badge {
+  border-radius: 1px;
+  clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 4px 100%, 0 calc(100% - 4px));
+}
+
+html[data-skin="shinkawa"] .btn.primary {
+  background: #142336;
+  color: #fbf7ee;
+  border: 1px solid #142336;
+  border-radius: 0;
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
+  font-weight: 700;
+}
+
+html[data-skin="shinkawa"] .btn.primary:hover {
+  background: #cf242b;
+  border-color: #cf242b;
+}
+
+html[data-skin="shinkawa"] .progress,
+html[data-skin="shinkawa"] .fin-meter-track {
+  border-radius: 0;
+  transform: skewX(-12deg);
+}
+
+html[data-skin="shinkawa"] .fin-hero-value {
+  color: #142336;
+  border-bottom: 3px solid #cf242b;
+  display: inline-block;
+  padding-bottom: 2px;
+}
+
+html[data-skin="shinkawa"][data-theme="dark"] .fin-hero-value {
+  color: #f3efe6;
+}
+
+html[data-skin="shinkawa"] .sidebar-status-mark[data-skin-mascot] {
+  animation: sa-sk-ping 3.4s ease-in-out infinite;
+}
+
+@keyframes sa-sk-ping {
+  0%, 100% { filter: drop-shadow(0 0 0 rgba(207, 36, 43, 0)); }
+  50% { filter: drop-shadow(0 0 6px rgba(207, 36, 43, 0.32)); }
+}
+
+/* --------------------------------------------------------------------------
+   1. CYBERPUNK · 赛博朋克多彩光效
+   -------------------------------------------------------------------------- */
+
+html[data-skin="cyberpunk"] {
+  color-scheme: dark;
+  --font-display: "Cascadia Code", "Bahnschrift", "Segoe UI Variable Display", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+
+  --bg: #05060e;
+  --surface-1: rgba(8, 12, 24, 0.88);
+  --surface-2: rgba(10, 15, 30, 0.84);
+  --surface-3: rgba(16, 24, 46, 0.86);
+  --surface-4: rgba(24, 34, 62, 0.90);
+
+  --text: #eef6ff;
+  --text-2: #a9bdd9;
+  --text-3: #6f86a8;
+
+  --accent: #00f0ff;
+  --accent-hover: #6bf8ff;
+  --accent-fill: #00b8d4;
+  --accent-fill-hover: #00d9f5;
+  --on-accent: #041018;
+  --accent-soft: rgba(0, 240, 255, 0.14);
+  --accent-softer: rgba(0, 240, 255, 0.07);
+  --stroke-accent: rgba(0, 240, 255, 0.45);
+
+  --violet: #b86bff;
+  --violet-soft: rgba(184, 107, 255, 0.16);
+  --cyan: #00f0ff;
+  --cyan-soft: rgba(0, 240, 255, 0.14);
+  --pink: #ff2a85;
+  --pink-soft: rgba(255, 42, 133, 0.16);
+  --amber: #ffb703;
+  --amber-soft: rgba(255, 183, 3, 0.16);
+  --success: #39ff9f;
+  --success-soft: rgba(57, 255, 159, 0.14);
+  --warning: #ffb703;
+  --warning-soft: rgba(255, 183, 3, 0.15);
+  --danger: #ff4466;
+  --danger-soft: rgba(255, 68, 102, 0.16);
+
+  --stroke: rgba(0, 240, 255, 0.20);
+  --stroke-strong: rgba(0, 240, 255, 0.42);
+  --track: rgba(255, 255, 255, 0.09);
+  --track-strong: rgba(255, 255, 255, 0.15);
+  --grid-line: rgba(0, 240, 255, 0.12);
+
+  --r-xs: 2px;
+  --r-sm: 2px;
+  --r-md: 4px;
+  --r-lg: 4px;
+  --r-xl: 4px;
+
+  --shadow-card: 0 0 0 1px rgba(0, 240, 255, 0.14), 0 8px 28px rgba(0, 0, 0, 0.52);
+  --shadow-flyout: 0 0 22px rgba(0, 240, 255, 0.22), 0 12px 32px rgba(0, 0, 0, 0.65);
+
+  --cat-mechanical: #00f0ff;
+  --cat-electrical: #ffb703;
+  --cat-algorithm: #b86bff;
+  --cat-hardware: #39ff9f;
+  --cat-operations: #ff2a85;
+}
+
+html[data-skin="cyberpunk"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 680px 440px at 14% 12%, rgba(0, 240, 255, 0.17), transparent 65%),
+    radial-gradient(ellipse 640px 420px at 88% 18%, rgba(255, 42, 133, 0.18), transparent 64%),
+    radial-gradient(ellipse 720px 480px at 56% 96%, rgba(168, 85, 247, 0.17), transparent 68%),
+    radial-gradient(ellipse 460px 300px at 78% 72%, rgba(255, 183, 3, 0.09), transparent 65%),
+    linear-gradient(160deg, #04050b 0%, #070a16 50%, #0c0618 100%);
+}
+
+html[data-skin="cyberpunk"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    repeating-linear-gradient(0deg, transparent 0 3px, rgba(0, 240, 255, 0.025) 3px 4px),
+    linear-gradient(rgba(0, 240, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 42, 133, 0.035) 1px, transparent 1px);
+  background-size: auto, 48px 48px, 48px 48px;
+}
+
+html[data-skin="cyberpunk"] .sidebar {
+  background: rgba(7, 10, 22, 0.88);
+  backdrop-filter: blur(14px);
+  border-right: 1px solid rgba(0, 240, 255, 0.28);
+  box-shadow: 2px 0 24px rgba(0, 240, 255, 0.07);
+}
+
+html[data-skin="cyberpunk"] .topbar {
+  background: rgba(8, 12, 26, 0.84);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(0, 240, 255, 0.34);
+  box-shadow: 0 2px 18px rgba(255, 42, 133, 0.12), inset 0 -1px 0 rgba(255, 42, 133, 0.35);
+}
+
+html[data-skin="cyberpunk"] .nav-item {
+  border-radius: 0;
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+}
+
+html[data-skin="cyberpunk"] .nav-item.active {
+  background: linear-gradient(90deg, rgba(0, 240, 255, 0.22), rgba(184, 107, 255, 0.12) 55%, rgba(255, 42, 133, 0.14));
+  color: #ffffff;
+  box-shadow: inset 0 0 14px rgba(0, 240, 255, 0.18);
+}
+
+html[data-skin="cyberpunk"] .nav-item.active .nav-ico {
+  filter: drop-shadow(0 0 7px rgba(0, 240, 255, 0.82));
+}
+
+html[data-skin="cyberpunk"] .nav-item.active::before {
+  width: 3px;
+  height: 100%;
+  border-radius: 0;
+  background: linear-gradient(to bottom, #00f0ff, #b86bff, #ff2a85);
+  box-shadow: 0 0 10px #00f0ff;
+}
+
+html[data-skin="cyberpunk"] .card,
+html[data-skin="cyberpunk"] .dash-card,
+html[data-skin="cyberpunk"] .widget-card,
+html[data-skin="cyberpunk"] .fin-hero,
+html[data-skin="cyberpunk"] .fin-kpi,
+html[data-skin="cyberpunk"] .mem-kpi,
+html[data-skin="cyberpunk"] .ms-kpi,
+html[data-skin="cyberpunk"] .ms-card,
+html[data-skin="cyberpunk"] .viz-card {
+  position: relative;
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 240, 255, 0.28);
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+  box-shadow: inset 0 1px 0 rgba(0, 240, 255, 0.22), 0 10px 30px rgba(0, 0, 0, 0.48);
+}
+
+/* HUD 霓虹折角装饰 */
+html[data-skin="cyberpunk"] .card::before,
+html[data-skin="cyberpunk"] .fin-kpi::before,
+html[data-skin="cyberpunk"] .mem-kpi::before,
+html[data-skin="cyberpunk"] .ms-kpi::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 24px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #ff2a85);
+  box-shadow: 0 0 8px #ff2a85;
+  pointer-events: none;
+}
+
+html[data-skin="cyberpunk"] .widget-card:has(.dash-hero),
+html[data-skin="cyberpunk"] .dash-card:has(.dash-hero) {
+  position: relative;
+  overflow: hidden;
+  padding: 20px 24px;
+  border-color: rgba(0, 240, 255, 0.56);
+  clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px);
+  box-shadow: 0 0 32px rgba(0, 240, 255, 0.16), 0 0 54px rgba(255, 42, 133, 0.12);
+  background:
+    linear-gradient(96deg, rgba(4, 7, 18, 0.94) 0%, rgba(5, 9, 24, 0.78) 38%, rgba(6, 10, 24, 0.44) 68%, rgba(6, 10, 24, 0.62) 100%),
+    url('/assets/themes/cyberpunk-hero.jpg') right 46% / cover no-repeat;
+}
+
+html[data-skin="cyberpunk"] .dash-groups {
+  padding: 12px 14px;
+  background: rgba(5, 9, 22, 0.72);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(0, 240, 255, 0.28);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+}
+
+html[data-skin="cyberpunk"] .dash-hero-name,
+html[data-skin="cyberpunk"] .page-title {
+  text-shadow: -1.5px 0 0 rgba(0, 240, 255, 0.50), 1.5px 0 0 rgba(255, 42, 133, 0.42);
+}
+
+html[data-skin="cyberpunk"] .fin-hero-value {
+  text-shadow: 0 0 18px rgba(57, 255, 159, 0.36);
+}
+
+html[data-skin="cyberpunk"] .btn.primary {
+  background: linear-gradient(95deg, #00f0ff 0%, #52b6ff 52%, #ff2a85 100%);
+  color: #040710;
+  border: 0;
+  font-weight: 700;
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.32), 0 0 22px rgba(255, 42, 133, 0.22);
+}
+
+html[data-skin="cyberpunk"] .btn.primary:hover {
+  filter: brightness(1.1);
+}
+
+html[data-skin="cyberpunk"] .progress-fill,
+html[data-skin="cyberpunk"] .progress > i,
+html[data-skin="cyberpunk"] .fin-seg.spent {
+  box-shadow: 0 0 10px currentColor;
+}
+
+html[data-skin="cyberpunk"] .progress,
+html[data-skin="cyberpunk"] .fin-meter-track {
+  clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+  border-radius: 0;
+}
+
+html[data-skin="cyberpunk"] .dash-kpi-value,
+html[data-skin="cyberpunk"] .fin-kpi-value,
+html[data-skin="cyberpunk"] .mem-kpi-value,
+html[data-skin="cyberpunk"] .ms-kpi-value {
+  font-family: var(--font-mono);
+}
+
+html[data-skin="cyberpunk"] .badge {
+  border-radius: 1px;
+  border: 1px solid rgba(0, 240, 255, 0.32);
+}
+
+html[data-skin="cyberpunk"] .page-head-spot,
+html[data-skin="cyberpunk"] .sidebar-status-mark[data-skin-mascot] {
+  animation: sa-cp-glow 3.2s ease-in-out infinite;
+}
+
+@keyframes sa-cp-glow {
+  0%, 100% { filter: drop-shadow(0 0 3px rgba(0, 240, 255, 0.45)); }
+  50% { filter: drop-shadow(0 0 8px rgba(255, 42, 133, 0.65)); }
+}
+
+/* --------------------------------------------------------------------------
+   2. SKETCH · 手绘简约线稿（工程师速写手账）
+   -------------------------------------------------------------------------- */
+
+html[data-skin="sketch"] {
+  --font-display: "KaiTi", "STKaiti", "FangSong", "Segoe Print", Georgia, "Microsoft YaHei", serif;
+  --font-ui: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+
+  --bg: #f4efe4;
+  --surface-1: #ede6d6;
+  --surface-2: #fcfaf3;
+  --surface-3: #f1ebdd;
+  --surface-4: #e7dfd0;
+
+  --text: #221e1a;
+  --text-2: #4b433a;
+  --text-3: #6c6257;
+
+  --accent: #b83227;
+  --accent-hover: #96261d;
+  --accent-fill: #c0392b;
+  --accent-fill-hover: #a53023;
+  --on-accent: #fffaf2;
+  --accent-soft: rgba(192, 57, 43, 0.11);
+  --accent-softer: rgba(192, 57, 43, 0.055);
+  --stroke-accent: rgba(192, 57, 43, 0.45);
+
+  --violet: #5a4e8c;
+  --cyan: #2a6f82;
+  --pink: #a64b60;
+  --amber: #b37412;
+  --success: #346b4c;
+  --warning: #b37412;
+  --danger: #b83227;
+
+  --stroke: #2c2722;
+  --stroke-strong: #1e1a16;
+  --track: rgba(34, 30, 26, 0.10);
+  --track-strong: rgba(34, 30, 26, 0.16);
+  --grid-line: rgba(34, 30, 26, 0.12);
+
+  --r-xs: 2px;
+  --r-sm: 3px;
+  --r-md: 3px;
+  --r-lg: 4px;
+  --r-xl: 4px;
+
+  --shadow-card: 3px 3px 0 rgba(34, 30, 26, 0.16);
+  --shadow-flyout: 4px 4px 0 rgba(34, 30, 26, 0.20);
+
+  --cat-mechanical: #2a6f82;
+  --cat-electrical: #c78b18;
+  --cat-algorithm: #5a4e8c;
+  --cat-hardware: #3f7d58;
+  --cat-operations: #b83227;
+
+  --sa-sc-ink: #2c2722;
+  --sa-sc-paper: #fcfaf3;
+}
+
+html[data-skin="sketch"][data-theme="dark"] {
+  --bg: #1b1f22;
+  --surface-1: #16191c;
+  --surface-2: #22272b;
+  --surface-3: #2a3035;
+  --surface-4: #333a40;
+  --text: #f3efe6;
+  --text-2: #c9c1b4;
+  --text-3: #999082;
+  --stroke: rgba(243, 239, 230, 0.36);
+  --stroke-strong: rgba(243, 239, 230, 0.56);
+  --track: rgba(243, 239, 230, 0.12);
+  --shadow-card: 3px 3px 0 rgba(0, 0, 0, 0.48);
+  --accent: #e06a5a;
+  --accent-fill: #c04637;
+
+  --sa-sc-ink: #efe9dc;
+  --sa-sc-paper: #262c31;
+}
+
+html[data-skin="sketch"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 520px 360px at 8% 12%, rgba(247, 210, 82, 0.08), transparent 65%),
+    radial-gradient(ellipse 460px 320px at 92% 84%, rgba(140, 196, 157, 0.09), transparent 65%),
+    radial-gradient(rgba(34, 30, 26, 0.16) 1px, transparent 1px);
+  background-size: auto, auto, 20px 20px;
+}
+
+html[data-skin="sketch"][data-theme="dark"] body::before {
+  background-image: radial-gradient(rgba(243, 239, 230, 0.14) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+html[data-skin="sketch"] .sidebar {
+  background: var(--surface-1);
+  border-right: 1.5px dashed var(--stroke);
+}
+
+html[data-skin="sketch"] .topbar {
+  background: var(--surface-2);
+  border-bottom: 1.5px solid var(--stroke);
+  box-shadow: 0 2px 0 rgba(247, 210, 82, 0.35);
+}
+
+html[data-skin="sketch"] .nav-item.active {
+  background: rgba(245, 212, 92, 0.48);
+  color: #1f1b17;
+  border: 1.2px solid var(--stroke);
+  box-shadow: 2px 2px 0 rgba(34, 30, 26, 0.18);
+}
+
+html[data-skin="sketch"][data-theme="dark"] .nav-item.active {
+  background: rgba(224, 106, 90, 0.24);
+  color: var(--text);
+}
+
+html[data-skin="sketch"] .nav-item.active::before {
+  background: var(--accent);
+  width: 3px;
+}
+
+html[data-skin="sketch"] .card,
+html[data-skin="sketch"] .dash-card,
+html[data-skin="sketch"] .widget-card,
+html[data-skin="sketch"] .fin-hero,
+html[data-skin="sketch"] .fin-kpi,
+html[data-skin="sketch"] .mem-kpi,
+html[data-skin="sketch"] .ms-kpi,
+html[data-skin="sketch"] .ms-card,
+html[data-skin="sketch"] .viz-card {
+  position: relative;
+  border: 1.5px solid var(--stroke);
+  box-shadow: var(--shadow-card);
+  border-radius: 3px;
+}
+
+/* 荧光笔标题下划线 */
+html[data-skin="sketch"] .page-title {
+  background: linear-gradient(transparent 66%, rgba(247, 210, 82, 0.56) 66% 94%, transparent 94%);
+  padding: 0 4px 1px 0;
+}
+
+html[data-skin="sketch"][data-theme="dark"] .page-title {
+  background: linear-gradient(transparent 68%, rgba(224, 168, 56, 0.32) 68% 94%, transparent 94%);
+}
+
+html[data-skin="sketch"] .widget-card:has(.dash-hero),
+html[data-skin="sketch"] .dash-card:has(.dash-hero) {
+  position: relative;
+  overflow: hidden;
+  padding: 20px 24px;
+  border: 2px solid var(--stroke);
+  background:
+    linear-gradient(96deg, rgba(252, 250, 243, 0.95) 0%, rgba(252, 250, 243, 0.84) 44%, rgba(252, 250, 243, 0.56) 72%, rgba(252, 250, 243, 0.36) 100%),
+    url('/assets/themes/sketch-hero.jpg') right center / cover no-repeat;
+}
+
+html[data-skin="sketch"][data-theme="dark"] .widget-card:has(.dash-hero),
+html[data-skin="sketch"][data-theme="dark"] .dash-card:has(.dash-hero) {
+  background: var(--surface-2);
+}
+
+/* 和纸胶带装饰（双角错落配色） */
+html[data-skin="sketch"] .widget-card:has(.dash-hero)::before,
+html[data-skin="sketch"] .dash-card:has(.dash-hero)::before,
+html[data-skin="sketch"] .fin-hero::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: 28px;
+  width: 68px;
+  height: 16px;
+  background: rgba(140, 196, 157, 0.58);
+  transform: rotate(-3deg);
+  pointer-events: none;
+  z-index: 3;
+}
+
+html[data-skin="sketch"] .widget-card:has(.dash-hero)::after,
+html[data-skin="sketch"] .dash-card:has(.dash-hero)::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  right: 34px;
+  width: 58px;
+  height: 15px;
+  background: rgba(242, 154, 140, 0.54);
+  transform: rotate(4deg);
+  pointer-events: none;
+  z-index: 3;
+}
+
+html[data-skin="sketch"] .dash-groups {
+  padding: 12px 14px;
+  background: rgba(252, 250, 243, 0.86);
+  border: 1px dashed rgba(44, 39, 34, 0.45);
+  border-radius: 3px;
+}
+
+html[data-skin="sketch"][data-theme="dark"] .dash-groups {
+  background: rgba(27, 31, 34, 0.86);
+  border-color: rgba(243, 239, 230, 0.35);
+}
+
+html[data-skin="sketch"] .dash-hero-name,
+html[data-skin="sketch"] .page-title,
+html[data-skin="sketch"] .card-title,
+html[data-skin="sketch"] .fin-panel-title {
+  font-family: var(--font-display);
+  letter-spacing: 0.01em;
+}
+
+html[data-skin="sketch"] .fin-hero-value {
+  display: inline-block;
+  color: #1f1b17;
+  background: linear-gradient(transparent 58%, rgba(247, 210, 82, 0.72) 58% 94%, transparent 94%);
+  padding: 0 4px;
+}
+
+html[data-skin="sketch"][data-theme="dark"] .fin-hero-value {
+  color: var(--text);
+  background: linear-gradient(transparent 62%, rgba(224, 168, 56, 0.42) 62% 94%, transparent 94%);
+}
+
+html[data-skin="sketch"] .btn.primary {
+  border: 1.5px solid #1e1a16;
+  box-shadow: 2px 2px 0 rgba(34, 30, 26, 0.35);
+  border-radius: 3px;
+  font-weight: 700;
+}
+
+html[data-skin="sketch"] .badge {
+  border: 1px dashed rgba(44, 39, 34, 0.42);
+}
+
+html[data-skin="sketch"][data-theme="dark"] .badge {
+  border-color: rgba(243, 239, 230, 0.34);
+}
+
+html[data-skin="sketch"] .progress > i,
+html[data-skin="sketch"] .progress-fill,
+html[data-skin="sketch"] .fin-seg.spent {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    rgba(255, 255, 255, 0.28) 5px 7px
+  );
+}
+
+html[data-skin="sketch"] .table td,
+html[data-skin="sketch"] .table th {
+  border-bottom-style: dashed;
+}
+
+/* --------------------------------------------------------------------------
+   3. IMPASTO · 繁复厚涂彩绘（皇家军工油画陈列室）
+   -------------------------------------------------------------------------- */
+
+html[data-skin="impasto"] {
+  color-scheme: dark;
+  --font-display: Georgia, "Palatino Linotype", "Songti SC", "STSong", SimSun, serif;
+
+  --bg: #0c1626;
+  --surface-1: #0f1a2d;
+  --surface-2: #142035;
+  --surface-3: #1a2942;
+  --surface-4: #223554;
+
+  --text: #f4ead2;
+  --text-2: #d1c3a3;
+  --text-3: #998a6c;
+
+  --accent: #e0b760;
+  --accent-hover: #f2d289;
+  --accent-fill: #9c2836;
+  --accent-fill-hover: #b83242;
+  --on-accent: #fdf6e6;
+  --accent-soft: rgba(219, 181, 99, 0.14);
+  --accent-softer: rgba(219, 181, 99, 0.07);
+  --stroke-accent: rgba(219, 181, 99, 0.56);
+
+  --violet: #9e7bd6;
+  --cyan: #38a8a3;
+  --pink: #c96876;
+  --amber: #d89238;
+  --success: #4ea885;
+  --warning: #d89238;
+  --danger: #d14855;
+
+  --stroke: rgba(212, 170, 87, 0.28);
+  --stroke-strong: rgba(219, 181, 99, 0.54);
+  --track: rgba(244, 234, 210, 0.10);
+  --track-strong: rgba(244, 234, 210, 0.18);
+  --grid-line: rgba(219, 181, 99, 0.10);
+
+  --r-xs: 2px;
+  --r-sm: 3px;
+  --r-md: 4px;
+  --r-lg: 4px;
+  --r-xl: 6px;
+
+  --shadow-card: inset 0 1px 0 rgba(242, 217, 146, 0.14), 0 8px 28px rgba(0, 0, 0, 0.52);
+  --shadow-flyout: 0 0 0 1px rgba(219, 181, 99, 0.42), 0 14px 38px rgba(0, 0, 0, 0.68);
+
+  --cat-mechanical: #38a8a3;
+  --cat-electrical: #e0b760;
+  --cat-algorithm: #9e7bd6;
+  --cat-hardware: #4ea885;
+  --cat-operations: #c94c5b;
+}
+
+html[data-skin="impasto"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 760px 460px at 84% 12%, rgba(219, 181, 99, 0.16), transparent 64%),
+    radial-gradient(ellipse 680px 520px at 14% 88%, rgba(156, 40, 54, 0.16), transparent 68%),
+    radial-gradient(ellipse 480px 340px at 54% 48%, rgba(56, 168, 163, 0.06), transparent 70%),
+    repeating-linear-gradient(0deg, rgba(244, 234, 210, 0.028) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(90deg, rgba(244, 234, 210, 0.022) 0 1px, transparent 1px 4px),
+    linear-gradient(155deg, #0b1424 0%, #111d31 52%, #0a1220 100%);
+}
+
+html[data-skin="impasto"] .sidebar {
+  background: linear-gradient(180deg, #0d1627 0%, #10192b 100%);
+  border-right: 1px solid rgba(212, 170, 87, 0.36);
+}
+
+html[data-skin="impasto"] .topbar {
+  background: linear-gradient(90deg, #0d1626, #14223a 55%, #0e1829);
+  border-bottom: 1.5px solid rgba(212, 170, 87, 0.46);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.42);
+}
+
+html[data-skin="impasto"] .nav-item.active {
+  background: linear-gradient(90deg, rgba(219, 181, 99, 0.24), rgba(156, 40, 54, 0.18));
+  border: 1px solid rgba(219, 181, 99, 0.46);
+  color: #f8efd9;
+}
+
+html[data-skin="impasto"] .nav-item.active .nav-ico {
+  filter: drop-shadow(0 0 6px rgba(242, 217, 146, 0.62));
+}
+
+html[data-skin="impasto"] .nav-item.active::before {
+  background: linear-gradient(to bottom, #f7e4a8, #b88a38);
+}
+
+html[data-skin="impasto"] .card,
+html[data-skin="impasto"] .dash-card,
+html[data-skin="impasto"] .widget-card,
+html[data-skin="impasto"] .fin-hero,
+html[data-skin="impasto"] .fin-kpi,
+html[data-skin="impasto"] .mem-kpi,
+html[data-skin="impasto"] .ms-kpi,
+html[data-skin="impasto"] .ms-card,
+html[data-skin="impasto"] .viz-card {
+  position: relative;
+  border: 1px solid rgba(212, 170, 87, 0.36);
+  box-shadow: inset 0 1px 0 rgba(242, 217, 146, 0.16), inset 0 0 0 3px rgba(12, 22, 38, 0.40), 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+/* 烫金菱形角花饰 */
+html[data-skin="impasto"] .card::before,
+html[data-skin="impasto"] .fin-kpi::before,
+html[data-skin="impasto"] .mem-kpi::before,
+html[data-skin="impasto"] .ms-kpi::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  background: #d4aa57;
+  transform: rotate(45deg);
+  box-shadow: 0 0 0 1px rgba(12, 22, 38, 0.6);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+html[data-skin="impasto"] .widget-card:has(.dash-hero),
+html[data-skin="impasto"] .dash-card:has(.dash-hero) {
+  position: relative;
+  overflow: hidden;
+  padding: 22px 26px;
+  border: 2px solid #c69a4b;
+  box-shadow:
+    inset 0 0 0 3px rgba(16, 26, 45, 0.78),
+    inset 0 0 0 4px rgba(242, 217, 146, 0.55),
+    0 18px 46px rgba(0, 0, 0, 0.62);
+  background:
+    linear-gradient(96deg, rgba(10, 18, 32, 0.94) 0%, rgba(12, 22, 38, 0.78) 40%, rgba(12, 22, 38, 0.44) 70%, rgba(12, 22, 38, 0.60) 100%),
+    url('/assets/themes/impasto-hero.jpg') 78% 18% / cover no-repeat;
+}
+
+html[data-skin="impasto"] .dash-groups {
+  padding: 12px 14px;
+  background: rgba(11, 19, 33, 0.78);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(212, 170, 87, 0.42);
+  border-radius: 4px;
+}
+
+html[data-skin="impasto"] .dash-hero-name,
+html[data-skin="impasto"] .page-title,
+html[data-skin="impasto"] .card-title,
+html[data-skin="impasto"] .fin-panel-title,
+html[data-skin="impasto"] .fin-hero-value {
+  font-family: var(--font-display);
+  color: #f3dfb0;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+}
+
+html[data-skin="impasto"] .badge {
+  border: 1px solid rgba(212, 170, 87, 0.36);
+}
+
+html[data-skin="impasto"] .btn.primary {
+  background: linear-gradient(145deg, #b83242 0%, #8a1f2c 100%);
+  border: 1px solid #d4aa57;
+  color: #fdf6e6;
+  box-shadow: inset 0 1px 0 rgba(255, 228, 170, 0.32), 0 4px 12px rgba(0, 0, 0, 0.4);
+  font-weight: 600;
+}
+
+html[data-skin="impasto"] .btn.primary:hover {
+  background: linear-gradient(145deg, #ca3c4d 0%, #9c2635 100%);
+}
+
+html[data-skin="impasto"] .progress,
+html[data-skin="impasto"] .fin-meter-track {
+  border: 1px solid rgba(212, 170, 87, 0.34);
+  background: rgba(6, 12, 22, 0.65);
+}
+
+html[data-skin="impasto"] .sidebar-status-mark[data-skin-mascot] {
+  animation: sa-im-sheen 4s ease-in-out infinite;
+}
+
+@keyframes sa-im-sheen {
+  0%, 100% { filter: drop-shadow(0 0 2px rgba(242, 217, 146, 0.25)); }
+  50% { filter: drop-shadow(0 0 7px rgba(242, 217, 146, 0.55)); }
+}
+
+/* --------------------------------------------------------------------------
+   4. 无障碍：减弱动态效果
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-skin="cyberpunk"] .progress-fill,
+  html[data-skin="cyberpunk"] .page-head-spot,
+  html[data-skin="cyberpunk"] .sidebar-status-mark[data-skin-mascot],
+  html[data-skin="shinkawa"] .sidebar-status-mark[data-skin-mascot],
+  html[data-skin="impasto"] .sidebar-status-mark[data-skin-mascot] {
+    animation: none;
+    box-shadow: none;
+  }
+
+  .nav-item .nav-ico,
+  .page-head-spot {
+    transition: none;
+  }
+}

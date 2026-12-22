@@ -66,6 +66,39 @@ test('charts：barsSVG 正确转义标签、生成系列柱体与图例', () => 
   assert.match(legend, /已支出/);
 });
 
+test('charts：barsSVG 整数小范围刻度严格对齐整数网格，无四舍五入错位', () => {
+  const svg = barsSVG({
+    groups: [
+      { key: 'm', label: '机械' },
+      { key: 'e', label: '电控' },
+    ],
+    series: [
+      { key: 'all', label: '全部', color: 'var(--accent)', values: [5, 3] },
+      { key: 'open', label: '在办', color: 'var(--violet)', values: [4, 1] },
+    ],
+    axisFormat: (v) => String(Math.round(v)),
+  });
+  const tickLabels = Array.from(svg.matchAll(/text-anchor="end"[^>]*>([^<]+)</g)).map((m) => m[1]);
+  assert.deepEqual(tickLabels, ['0', '1', '2', '3', '4', '5']);
+  assert.equal(svg.includes('<path class="viz-bar'), true);
+});
+
+test('charts：barsSVG 非整数与大整数刻度按步长格式化，无重复错位', () => {
+  const cases = [
+    { values: [5, 2.5], expected: ['0', '1.25', '2.5', '3.75', '5'] },
+    { values: [41, 20], expected: ['0', '10', '20', '30', '40', '50'] },
+    { values: [0.9, 0.4], expected: ['0', '0.25', '0.5', '0.75', '1'] },
+  ];
+  for (const { values, expected } of cases) {
+    const svg = barsSVG({
+      groups: values.map((_, index) => ({ key: `g${index}`, label: `组${index + 1}` })),
+      series: [{ key: 'value', label: '数值', values }],
+    });
+    const tickLabels = Array.from(svg.matchAll(/text-anchor="end"[^>]*>([^<]+)</g)).map((m) => m[1]);
+    assert.deepEqual(tickLabels, expected, `刻度标签：${values.join(', ')}`);
+  }
+});
+
 test('charts：radarSVG 维度不足返回占位，5 轴生成目标线与可点击顶点', () => {
   const tooFew = radarSVG({ axes: [{ key: 'a', label: 'A', value: 50 }] });
   assert.match(tooFew, /viz-empty/);

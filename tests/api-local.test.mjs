@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { startMonitorServer } from '../src/server.mjs';
 import { COLLECTIONS } from '../src/util.mjs';
 import { cleanDir, cleanEnv, createWebFixture, httpJson, makeTempDir, memoryLogger, quietLogger, rawRequest } from './helpers.mjs';
@@ -1108,4 +1109,177 @@ test('local API：启动时自动备份（backupIntervalMin>0）与 graceful clo
     cleanDir(ctx.dir);
   }
   assert.equal(ctx.app.server.listening, false);
+});
+
+test('local API：静态资源弱 ETag、If-None-Match 304/不匹配 200 与缓存失效', async () => {
+  const ctx = await startLocal();
+  try {
+    const baseCssFile = path.join(ctx.webDir, 'css', 'base.css');
+    const source =
+      ':root{--rm-cache-probe:#58a6ff}\n' +
+      '/* 静态缓存与条件请求回归：非 ASCII 内容，确认 ETag/304 不改变响应语义 */\n' +
+      '.rm-cache-probe{color:#0c0e12;background:#11141a;border:1px solid rgba(255,255,255,.08)}\n'.repeat(60);
+    writeFileSync(baseCssFile, source, 'utf8');
+    const sourceBuf = readFileSync(baseCssFile);
+    assert.ok(sourceBuf.length > 1024, '夹具应大于 gzip 阈值');
+
+    // 首次 GET：200、弱 ETag、nosniff、Cache-Control 与源文件字节一致
+    let res = await rawRequest(ctx.app.port, { path: '/css/base.css' });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+    assert.equal(res.headers['cache-control'], 'no-cache');
+    assert.match(String(res.headers['content-type']), /^text\/css/);
+    const etag = String(res.headers.etag || '');
+    assert.match(etag, /^W\/"[0-9a-f]+-[0-9a-f]+"$/, '应为弱 ETag：W/"<sizeHex>-<mtimeHex>"');
+    assert.equal(Number(res.headers['content-length']), sourceBuf.length);
+    assert.deepEqual(res.body, sourceBuf);
+
+    // 匹配 If-None-Match（逗号列表包含当前 ETag）→ 304 且响应体为空
+    res = await rawRequest(ctx.app.port, {
+      path: '/css/base.css',
+      headers: { 'If-None-Match': `W/"other-tag", ${etag}` },
+    });
+    assert.equal(res.status, 304);
+    assert.equal(res.body.length, 0);
+    assert.equal(res.text, '');
+    assert.equal(res.headers.etag, etag);
+    assert.equal(res.headers['cache-control'], 'no-cache');
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+
+    // 不匹配的 If-None-Match → 200 正常返回完整内容
+    for (const mismatch of ['W/"deadbeef-0"', '"strong-tag"']) {
+      res = await rawRequest(ctx.app.port, {
+        path: '/css/base.css',
+        headers: { 'If-None-Match': mismatch },
+      });
+      assert.equal(res.status, 200, mismatch);
+      assert.equal(res.headers.etag, etag, mismatch);
+      assert.deepEqual(res.body, sourceBuf, mismatch);
+    }
+
+    // 修改临时夹具文件（改变大小）→ 缓存按 mtimeMs/size 失效，旧 ETag 不再命中
+    const updated = `${source}.rm-cache-probe-updated{opacity:.9}\n`;
+    writeFileSync(baseCssFile, updated, 'utf8');
+    const updatedBuf = readFileSync(baseCssFile);
+    res = await rawRequest(ctx.app.port, {
+      path: '/css/base.css',
+      headers: { 'If-None-Match': etag },
+    });
+    assert.equal(res.status, 200);
+    assert.notEqual(res.headers.etag, etag, '文件大小变化后 ETag 应变化');
+    assert.deepEqual(res.body, updatedBuf);
+
+    // 新 ETag 命中 → 304
+    res = await rawRequest(ctx.app.port, {
+      path: '/css/base.css',
+      headers: { 'If-None-Match': String(res.headers.etag) },
+    });
+    assert.equal(res.status, 304);
+    assert.equal(res.body.length, 0);
+  } finally {
+    await ctx.app.close();
+    cleanDir(ctx.dir);
+  }
+});
+
+test('local API：静态资源 gzip 预压缩字节一致、Vary 头与 HEAD 空响应体', async () => {
+  const ctx = await startLocal();
+  try {
+    const baseCssFile = path.join(ctx.webDir, 'css', 'base.css');
+    const source =
+      ':root{--rm-gzip-probe:#58a6ff}\n' +
+      '/* gzip 回归：中文注释与重复规则，解压后必须与磁盘源文件逐字节一致 */\n' +
+      '.rm-gzip-probe{display:grid;gap:8px;color:#0c0e12;background:#11141a}\n'.repeat(70);
+    writeFileSync(baseCssFile, source, 'utf8');
+    const sourceBuf = readFileSync(baseCssFile);
+    assert.ok(sourceBuf.length > 1024);
+
+    // 基准身份响应获取 ETag
+    let plain = await rawRequest(ctx.app.port, { path: '/css/base.css', headers: { 'Accept-Encoding': 'identity' } });
+    assert.equal(plain.status, 200);
+    assert.equal(plain.headers['content-encoding'], undefined);
+    const etag = String(plain.headers.etag);
+    assert.deepEqual(plain.body, sourceBuf);
+
+    // Accept-Encoding: gzip → 预压缩响应、Vary、解压字节一致
+    let res = await rawRequest(ctx.app.port, {
+      path: '/css/base.css',
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['content-encoding'], 'gzip');
+    assert.equal(res.headers.vary, 'Accept-Encoding');
+    assert.equal(res.headers.etag, etag);
+    assert.match(String(res.headers['content-type']), /^text\/css/);
+    assert.equal(Number(res.headers['content-length']), res.body.length);
+    assert.ok(res.body.length < sourceBuf.length, '重复文本应被压缩');
+    assert.equal(res.body.subarray(0, 2).toString('hex'), '1f8b');
+    assert.deepEqual(gunzipSync(res.body), sourceBuf, '解压后应与源文件字节完全一致');
+
+    // 小文本（<1KB）即使接受 gzip 也不压缩
+    res = await rawRequest(ctx.app.port, {
+      path: '/index.html',
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['content-encoding'], undefined);
+    assert.deepEqual(res.body, readFileSync(path.join(ctx.webDir, 'index.html')));
+
+    // 非文本资源即使接受 gzip 也不压缩
+    res = await rawRequest(ctx.app.port, {
+      path: '/assets/logo.png',
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['content-encoding'], undefined);
+    assert.equal(res.headers['content-type'], 'image/png');
+
+    // HEAD 静态资源：200、带 ETag/Content-Length、无响应体
+    res = await rawRequest(ctx.app.port, { method: 'HEAD', path: '/css/base.css' });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.length, 0);
+    assert.equal(res.headers.etag, etag);
+    assert.equal(Number(res.headers['content-length']), sourceBuf.length);
+    assert.equal(res.headers['cache-control'], 'no-cache');
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+  } finally {
+    await ctx.app.close();
+    cleanDir(ctx.dir);
+  }
+});
+
+test('local API：静态资源路径穿越/编码穿越 404 与 POST 方法 405 回归', async () => {
+  const ctx = await startLocal();
+  try {
+    writeFileSync(path.join(ctx.webDir, 'css', 'base.css'), '.rm{color:#fff}\n', 'utf8');
+    const traversals = [
+      '/js/../src/server.mjs',
+      '/js/%2e%2e/src/server.mjs',
+      '/js/%2e%2e/%2e%2e/src/server.mjs',
+      '/css/..%2fsrc%2fserver.mjs',
+      '/assets/..%5c..%5cpackage.json',
+      '/js/..%5csrc%5cserver.mjs',
+    ];
+    for (const requestPath of traversals) {
+      const res = await rawRequest(ctx.app.port, { path: requestPath });
+      assert.equal(res.status, 404, requestPath);
+      const json = JSON.parse(res.text);
+      assert.equal(json.ok, false, requestPath);
+      assert.equal(res.text.includes('createMonitorServer'), false, requestPath);
+      assert.equal(res.text.includes('serveStatic'), false, requestPath);
+    }
+
+    // 非 GET/HEAD 的静态资源请求 → 405（JSON，Allow 声明 GET, HEAD）
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      const res = await rawRequest(ctx.app.port, { method, path: '/css/base.css' });
+      assert.equal(res.status, 405, method);
+      const json = JSON.parse(res.text);
+      assert.equal(json.ok, false, method);
+      assert.match(String(res.headers.allow || ''), /GET/, method);
+      assert.match(String(res.headers.allow || ''), /HEAD/, method);
+    }
+  } finally {
+    await ctx.app.close();
+    cleanDir(ctx.dir);
+  }
 });

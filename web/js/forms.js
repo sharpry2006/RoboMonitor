@@ -1,7 +1,7 @@
 import { icon } from './icons.js';
 import { saveRecord, state } from './store.js';
 import { openModal, toast } from './ui.js';
-import { VEHICLE_ICON_OPTIONS, VEHICLE_TONE_OPTIONS, defaultModulesForType } from './vehicle-model.js';
+import { VEHICLE_ICON_OPTIONS, VEHICLE_TONE_OPTIONS } from './vehicle-model.js';
 import {
   MANUFACTURER_STATUSES, PRIORITIES, PROJECT_STATUSES, REIMB_STATUSES, SPONSOR_STATUSES,
   TASK_CATEGORIES, TASK_STATUSES, VEHICLE_STATUSES, VEHICLE_TYPES, byOrderThenId, escapeHTML, num, todayISO, uid,
@@ -291,9 +291,6 @@ export function openRecordForm(collection, options = {}) {
   const id = existing?.id || opts.id || uid(schema.prefix);
   const base = { ...schema.defaults(), ...(existing || {}), ...(opts.defaults || {}) };
   if (base.progress && typeof base.progress === 'object') base.progress = { ...base.progress };
-  if (collection === 'vehicles' && !existing && (!Array.isArray(base.modules) || !base.modules.length)) {
-    base.modules = defaultModulesForType(base.type || '重装');
-  }
   const isEdit = Boolean(existing);
   const title = opts.title || `${isEdit ? '编辑' : '新增'}${schema.entity}`;
   const subtitle = opts.subtitle || (isEdit ? '修改后立即生效，并进入同步队列' : `新建${schema.entity} · 数据保存在本地`);
@@ -309,14 +306,6 @@ export function openRecordForm(collection, options = {}) {
     footer,
     onMount(el) {
       const form = el.querySelector('#entity-form');
-      if (collection === 'vehicles' && !existing) {
-        const typeSelect = el.querySelector('[data-field="type"]');
-        if (typeSelect) {
-          typeSelect.addEventListener('change', () => {
-            base.modules = defaultModulesForType(typeSelect.value);
-          });
-        }
-      }
       form.addEventListener('input', (event) => {
         const target = event.target;
         if (target.matches('input[type="range"]')) {

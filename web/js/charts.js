@@ -23,12 +23,59 @@ function clampNum(value, min, max) {
   return Math.min(max, Math.max(min, n));
 }
 
-function niceMax(value) {
-  if (!(value > 0)) return 1;
-  const magnitude = Math.pow(10, Math.floor(Math.log10(value)));
-  const scaled = value / magnitude;
-  const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => scaled <= n) || 10;
-  return step * magnitude;
+function decimalsForStep(step) {
+  if (!Number.isFinite(step) || step <= 0) return 0;
+  let decimals = 0;
+  let scaled = step;
+  while (decimals < 8 && Math.abs(scaled - Math.round(scaled)) > 1e-9) {
+    scaled *= 10;
+    decimals += 1;
+  }
+  return decimals;
+}
+
+function formatTick(value, decimals) {
+  if (!Number.isFinite(value)) return '0';
+  if (!decimals) return String(Math.round(value));
+  return value.toFixed(decimals).replace(/\.?0+$/, '');
+}
+
+function integerStep(maxRaw) {
+  let fallback = 1;
+  for (let exp = 0; exp <= 15; exp += 1) {
+    for (const multiplier of [1, 2, 5]) {
+      const candidate = multiplier * 10 ** exp;
+      fallback = candidate;
+      if (Math.ceil(maxRaw / candidate) <= 5) return candidate;
+    }
+  }
+  return fallback;
+}
+
+function niceScale(maxRaw, fixedMax, allIntegers) {
+  if (fixedMax) {
+    const maxVal = Number(fixedMax);
+    const step = maxVal / 4;
+    return { maxVal, ticks: 4, step, decimals: decimalsForStep(step) };
+  }
+  if (!(maxRaw > 0)) return { maxVal: 4, ticks: 4, step: 1, decimals: 0 };
+  if (allIntegers) {
+    const step = integerStep(maxRaw);
+    const ticks = Math.max(1, Math.ceil(maxRaw / step));
+    return { maxVal: ticks * step, ticks, step, decimals: 0 };
+  }
+  const magnitude = Math.pow(10, Math.floor(Math.log10(maxRaw)));
+  const scaled = maxRaw / magnitude;
+  const stepPerTick = [0.25, 0.5, 0.6, 0.75, 1, 1.25, 1.5, 2, 2.5].find((s) => scaled <= s * 4) || 2.5;
+  const ticks = 4;
+  const step = stepPerTick * magnitude;
+  return { maxVal: step * ticks, ticks, step, decimals: decimalsForStep(step) };
+}
+
+function barTopPath(x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h);
+  if (rad <= 0.4) return `M ${x.toFixed(1)} ${(y + h).toFixed(1)} V ${y.toFixed(1)} H ${(x + w).toFixed(1)} V ${(y + h).toFixed(1)} Z`;
+  return `M ${x.toFixed(1)} ${(y + h).toFixed(1)} V ${(y + rad).toFixed(1)} Q ${x.toFixed(1)} ${y.toFixed(1)} ${(x + rad).toFixed(1)} ${y.toFixed(1)} H ${(x + w - rad).toFixed(1)} Q ${(x + w).toFixed(1)} ${y.toFixed(1)} ${(x + w).toFixed(1)} ${(y + rad).toFixed(1)} V ${(y + h).toFixed(1)} Z`;
 }
 
 function arcPath(cx, cy, rOuter, rInner, a0, a1) {
@@ -97,7 +144,7 @@ export function donutSVG(opts = {}) {
   const cx = size / 2;
   const cy = size / 2;
   const rOuter = size * 0.43;
-  const thickness = Number(opts.thickness) || Math.max(12, Math.round(size * 0.135));
+  const thickness = Number(opts.thickness) || Math.max(10, Math.round(size * 0.115));
   const rInner = mode === 'pie' ? 0 : Math.max(2, rOuter - thickness);
   const interactive = opts.interactive !== false;
 
@@ -117,7 +164,7 @@ export function donutSVG(opts = {}) {
     const attrs = interactive && !s.isOther
       ? ` data-viz-key="${escapeHTML(s.key)}" data-slice-key="${escapeHTML(s.key)}" tabindex="0" role="button"`
       : '';
-    paths += `<g class="viz-slice${isDim}${isActive}"${attrs} aria-label="${escapeHTML(s.ariaLabel || `${s.label} ${pct}%`)}" data-tip="${escapeHTML(tip)}"><path d="${arcPath(cx, cy, rOuter, rInner, a0, a1)}" fill="${escapeHTML(s.color)}" stroke="var(--surface-2)" stroke-width="2" stroke-linejoin="round"></path></g>`;
+    paths += `<g class="viz-slice${isDim}${isActive}"${attrs} aria-label="${escapeHTML(s.ariaLabel || `${s.label} ${pct}%`)}" data-tip="${escapeHTML(tip)}"><path d="${arcPath(cx, cy, rOuter, rInner, a0, a1)}" fill="${escapeHTML(s.color)}" stroke="var(--surface-2)" stroke-width="1.5" stroke-linejoin="round"></path></g>`;
   }
 
   let center = '';
@@ -179,22 +226,23 @@ export function barsSVG(opts = {}) {
   const plotH = H - mt - mb;
   const allVals = series.flatMap((s) => s.values.map((v) => Math.max(0, num(v))));
   const maxRaw = Math.max(1, ...allVals);
-  const maxVal = opts.fixedMax ? Number(opts.fixedMax) : niceMax(maxRaw);
-  const ticks = 4;
+  const allIntegers = allVals.every((v) => Number.isInteger(v));
+  const { maxVal, ticks, step, decimals } = niceScale(maxRaw, opts.fixedMax, allIntegers);
   const gW = plotW / groups.length;
   const nSeries = series.length;
   const gap = nSeries > 2 ? 3 : 5;
-  const barW = Math.max(5, Math.min(26, (gW - 10 - gap * (nSeries - 1)) / nSeries));
+  const barW = Math.max(5, Math.min(20, (gW - 14 - gap * (nSeries - 1)) / nSeries));
   const clusterW = nSeries * barW + gap * (nSeries - 1);
   const interactive = opts.interactive !== false;
 
   let out = '';
   for (let t = 0; t <= ticks; t += 1) {
-    const val = (maxVal / ticks) * t;
+    const val = step * t;
     const y = mt + plotH - (plotH * t) / ticks;
-    const label = typeof opts.axisFormat === 'function' ? opts.axisFormat(val) : String(Math.round(val));
-    out += `<line x1="${ml}" y1="${y.toFixed(1)}" x2="${W - mr}" y2="${y.toFixed(1)}" stroke="${t === 0 ? 'var(--stroke)' : 'var(--grid-line)'}" stroke-width="1"></line>`;
-    out += `<text x="${ml - 7}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="9.5" fill="var(--text-3)">${escapeHTML(label)}</text>`;
+    const label = typeof opts.axisFormat === 'function' ? opts.axisFormat(val) : formatTick(val, decimals);
+    const dash = t === 0 ? '' : ' stroke-dasharray="3 4"';
+    out += `<line x1="${ml}" y1="${y.toFixed(1)}" x2="${W - mr}" y2="${y.toFixed(1)}" stroke="${t === 0 ? 'var(--stroke-strong)' : 'var(--grid-line)'}" stroke-width="1"${dash}></line>`;
+    out += `<text x="${ml - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--text-3)">${escapeHTML(label)}</text>`;
   }
 
   groups.forEach((g, i) => {
@@ -215,7 +263,7 @@ export function barsSVG(opts = {}) {
         ? ` data-viz-key="${escapeHTML(key)}" data-bar-key="${escapeHTML(key)}" data-series-key="${escapeHTML(s.key || j)}" tabindex="0" role="button"`
         : '';
       if (v > 0) {
-        out += `<rect class="viz-bar${isDim}${isActive}"${attrs} aria-label="${escapeHTML(`${label} ${s.label} ${fmt}`)}" data-tip="${escapeHTML(tip)}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, h).toFixed(1)}" rx="2" fill="${escapeHTML(s.color || DEFAULT_PALETTE[j % DEFAULT_PALETTE.length])}"></rect>`;
+        out += `<path class="viz-bar${isDim}${isActive}"${attrs} aria-label="${escapeHTML(`${label} ${s.label} ${fmt}`)}" data-tip="${escapeHTML(tip)}" d="${barTopPath(x, y, barW, Math.max(1.5, h), 3.5)}" fill="${escapeHTML(s.color || DEFAULT_PALETTE[j % DEFAULT_PALETTE.length])}"></path>`;
       }
     });
     const shortLabel = label.length > 6 ? `${label.slice(0, 5)}…` : label;

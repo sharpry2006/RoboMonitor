@@ -5,14 +5,22 @@
 .dash-hero {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1.06fr) minmax(330px, 0.94fr);
-  grid-template-rows: auto auto;
-  gap: 12px 22px;
+  grid-template-columns: minmax(0, 0.92fr) minmax(360px, 1.08fr);
+  align-items: center;
+  gap: 14px 24px;
   margin-bottom: 12px;
   padding: 16px 18px;
   overflow: hidden;
   background: var(--surface-2);
   box-shadow: var(--shadow-card);
+}
+
+.dash-hero.dash-hero-embedded {
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .dash-hero-glow {
@@ -130,13 +138,11 @@
 .dash-hero-visual {
   position: relative;
   z-index: 1;
-  grid-column: 2;
-  grid-row: 1 / span 2;
   display: flex;
   align-items: center;
   gap: 20px;
   min-width: 0;
-  padding: 4px 0 4px 16px;
+  padding: 4px 0 4px 20px;
   border-left: 1px solid var(--stroke);
 }
 

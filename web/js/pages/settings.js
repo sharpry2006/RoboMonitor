@@ -458,7 +458,7 @@ function teamSectionHTML(ctx) {
         </div>
         <div class="set-team-actions">
           <button type="button" class="btn primary" data-edit-team>${icon('edit', 14)}编辑队伍信息</button>
-          <span class="set-team-scope">${icon('cloud', 12)}settings/team · 参与同步</span>
+          <span class="set-team-scope">${icon('cloud', 12)}随战队数据同步</span>
         </div>
       </div>
       ${motto
@@ -489,13 +489,13 @@ function themeSectionHTML(ctx) {
   const resolved = document.documentElement.dataset.theme === 'dark' ? '深色' : '浅色';
   const resolvedText = `当前渲染：<strong>${resolved}</strong>${theme === 'system' ? ' · 跟随系统外观' : ` · 已固定为${escapeHTML(THEME_LABELS[theme] || theme)}`}`;
   return `<section class="set-sec" id="set-theme" data-set-section="set-theme">
-    ${sectionHeadHTML('sparkles', '外观主题', '参考 Magpie / WinUI 3 的分层表面与扁平标签化界面：五级表面、扁平卡片与 Fluent 控件，支持跟随系统或固定浅色 / 深色。', '<span class="badge neutral">仅本机保存</span>')}
+    ${sectionHeadHTML('sparkles', '外观主题', '支持跟随系统或固定浅色 / 深色主题，并可自定义强调色、背景与界面密度；背景图仅存本机，登录偏好可同步。', '<span class="badge neutral">外观存本机 · 登录偏好可同步</span>')}
     <div class="card pad set-theme-card">
       <div class="set-theme-copy">
         <span class="set-theme-visual" aria-hidden="true">${icon('sparkles', 18)}</span>
         <div>
-          <div class="card-title">${icon('layers', 16)}Magpie / WinUI 3 分层界面</div>
-          <div class="card-sub set-theme-sub">参考 Magpie / WinUI 3 的分层表面与扁平标签化界面：以五级表面、统一圆角与扁平标签组织信息；切换主题即时生效，并写入本机 <code>localSettings.theme</code>。该偏好不随同步集合下发，换一台设备可重新选择。</div>
+          <div class="card-title">${icon('layers', 16)}显示与主题偏好</div>
+          <div class="card-sub set-theme-sub">切换主题后立即生效，仅保存在当前浏览器与本机，不会覆盖其他队员的设备偏好。</div>
         </div>
       </div>
       <div class="set-theme-pick">
@@ -818,7 +818,7 @@ function bambuSectionHTML(ctx) {
         </div>
         <div class="field" data-field="bambuDataDir">
           <label class="field-label" for="set-bambu-dir"><span>Bambu 数据目录</span><span class="hint">包含 print_log.csv 与 config.json</span></label>
-          <input class="input mono" type="text" id="set-bambu-dir" data-draft="bambu.bambuDataDir" data-saved="${escapeHTML(savedDir)}" value="${escapeHTML(dirVal)}" placeholder="D:\\Fishdsh\\bambu-auto-notify\\bambu-auto-notify\\data" spellcheck="false" autocomplete="off">
+          <input class="input mono" type="text" id="set-bambu-dir" data-draft="bambu.bambuDataDir" data-saved="${escapeHTML(savedDir)}" value="${escapeHTML(dirVal)}" placeholder="例如 D:\\bambu-auto-notify\\data 或 /path/to/bambu/data" spellcheck="false" autocomplete="off">
           <div class="field-error">目录不能包含非法字符，且不超过 2048 个字符。</div>
         </div>
         <div class="set-toggle-list">
@@ -870,7 +870,7 @@ function bambuSectionHTML(ctx) {
         </div>
       </div>
     </div>
-    <div class="notice set-bambu-note">${icon('info', 15)}<div><strong>复用现有 Bambu 数据：</strong>默认可复用 <code>D:\\Fishdsh\\bambu-auto-notify\\bambu-auto-notify\\data</code> 下的 <code>print_log.csv</code> 与 <code>config.json</code>；目录不存在时会自动回退到仓库内的 <code>integrations/bambu-auto-notify/data</code>。MQTT 使用局域网只读状态，不输出 access_code；关闭后仍会按 CSV 生成离线设备记录。</div></div>
+    <div class="notice set-bambu-note">${icon('info', 15)}<div><strong>复用现有 Bambu 数据：</strong>填写包含 <code>print_log.csv</code> 与 <code>config.json</code> 的 Bambu 数据目录（例如 <code>D:\\bambu-auto-notify\\data</code> 或 <code>/path/to/bambu/data</code>）；留空或目录不存在时会自动回退到仓库内的 <code>integrations/bambu-auto-notify/data</code>。MQTT 使用局域网只读状态，不输出 access_code；关闭后仍会按 CSV 生成离线设备记录。</div></div>
   </section>`;
 }
 
@@ -1525,7 +1525,7 @@ function pageHTML(ctx) {
   return `${pageHead({
     eyebrow: 'SETTINGS',
     title: '设置',
-    subtitle: '同步、令牌、路径、打印机与外观等本地设置只保存在这台电脑，不进入同步集合；队伍信息属于业务记录（settings/team），会随战队数据一起同步。',
+    subtitle: '同步、令牌、路径、打印机等本地设置仅保存在本机；队伍档案随战队数据同步，登录用户的皮肤 / 强调色 / 密度偏好可同步至个人配置（背景图仅存本机）。',
     actions: `<button type="button" class="btn subtle" data-open-appearance>${icon('sparkles', 15)}<span>外观与个性化</span></button><span class="set-local-chip" title="本地设置不进入同步集合与导出的 JSON">${icon('lock', 14)}<span>本地设置 · 仅本机</span></span>`,
   })}
   ${searchBarHTML()}
@@ -1542,7 +1542,7 @@ function pageHTML(ctx) {
       ${botSectionHTML(ctx)}
       ${backupSectionHTML(ctx)}
       ${dockerSectionHTML()}
-      <footer class="set-foot">${icon('shield', 13)}<span>本地设置只在本机生效，不进入同步集合与 <code>/api/export</code>；队伍信息（<code>settings/team</code>）属于业务记录，会随同步数据一起更新。</span></footer>
+      <footer class="set-foot">${icon('shield', 13)}<span>本地设置仅在本机生效，不进入同步与导出文件；队伍档案随战队数据同步，登录用户的外观偏好可同步至个人配置。</span></footer>
     </div>
   </div>`;
 }

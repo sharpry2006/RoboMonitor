@@ -351,7 +351,6 @@ function heroHTML(model) {
   const pending = num(budget.pending);
   const used = num(budget.used, spent + pending);
   const available = num(budget.available, total - used);
-  const income = num(budget.incomeReceived);
   const rate = num(budget.executionRate, total > 0 ? round((used / total) * 100) : 0);
   const health = overallHealth(budget);
   const meta = HEALTH_META[health];
@@ -370,46 +369,24 @@ function heroHTML(model) {
 
   const availableClass = available < 0 ? ' is-negative' : available === 0 ? ' is-zero' : '';
   const legendFree = available < 0
-    ? `<span class="fin-legend-over"><i class="fin-swatch over"></i>超支 <b>${money(Math.abs(available))}</b></span>`
-    : `<span><i class="fin-swatch free"></i>剩余 <b>${money(Math.max(0, available))}</b></span>`;
+    ? `<span class="fin-legend-over"><i class="fin-swatch over"></i>已超支</span>`
+    : `<span><i class="fin-swatch free"></i>剩余空间</span>`;
 
   return `<article class="fin-hero card is-${health}">
     <div class="fin-hero-head">
       <div class="fin-hero-heading">
-        <div class="fin-hero-kicker">${icon('wallet', 14)}<span>预算总览</span>${model.season ? `<em>· ${escapeHTML(model.season)}</em>` : ''}</div>
-        <div class="fin-hero-sub">${model.categories.length} 个预算分类 · 实时检测预算健康</div>
+        <div class="fin-hero-kicker">${icon('wallet', 14)}<span>可用余额</span>${model.season ? `<em>· ${escapeHTML(model.season)}</em>` : ''}</div>
+        <div class="fin-hero-sub">${model.categories.length} 个预算分类 · ${escapeHTML(availableSub)}</div>
       </div>
       <div class="fin-hero-status">
         <span class="badge ${meta.tone}">${icon(meta.icon, 11)}${escapeHTML(OVERALL_HEALTH_LABEL[health])}</span>
-        <span class="fin-income">${icon('trendingUp', 13)}<span>收入已到账</span><b>${money(income)}</b></span>
       </div>
     </div>
-    <div class="fin-hero-amounts">
-      <div class="fin-amount">
-        <div class="fin-amount-label">总预算</div>
-        <div class="fin-amount-value">${money(total)}</div>
-        <div class="fin-amount-sub">${model.categories.length} 个分类的额度总和</div>
-      </div>
-      <div class="fin-amount">
-        <div class="fin-amount-label">已用 <span>已花 + 在途</span></div>
-        <div class="fin-amount-value">${money(used)}</div>
-        <div class="fin-amount-sub fin-amount-split">
-          <span><i class="fin-swatch spent"></i>已花 ${money(spent)}</span>
-          <span class="fin-plus">+</span>
-          <span><i class="fin-swatch pending"></i>在途 ${money(pending)}</span>
-        </div>
-      </div>
-      <div class="fin-amount fin-amount--available${availableClass}">
-        <div class="fin-amount-label">可用余额</div>
-        <div class="fin-amount-value">${signedMoney(available)}</div>
-        <div class="fin-amount-sub">${escapeHTML(availableSub)}</div>
-      </div>
+    <div class="fin-hero-primary${availableClass}">
+      <div class="fin-hero-value">${signedMoney(available)}</div>
+      <div class="fin-hero-rate"><b>${rate}<small>%</small></b><span>总体执行率</span></div>
     </div>
     <div class="fin-meter-wrap">
-      <div class="fin-meter-head">
-        <span>总体执行进度 <em>已用 / 总预算</em></span>
-        <b>${rate}<small>%</small></b>
-      </div>
       <div class="fin-meter" role="img" aria-label="总体预算执行进度 ${rate}%，已花 ${spent} 元，在途 ${pending} 元">
         <div class="fin-meter-track">
           <span class="fin-seg spent" style="width:${widths.spent.toFixed(2)}%"></span>
@@ -426,8 +403,8 @@ function heroHTML(model) {
     </div>
     <div class="fin-hero-foot">
       <div class="fin-legend">
-        <span><i class="fin-swatch spent"></i>已花 <b>${money(spent)}</b></span>
-        <span><i class="fin-swatch pending"></i>在途 <b>${money(pending)}</b></span>
+        <span><i class="fin-swatch spent"></i>已花</span>
+        <span><i class="fin-swatch pending"></i>在途</span>
         ${legendFree}
       </div>
       <span class="fin-hero-hint">${icon('info', 12)}${escapeHTML(heroHint)}</span>
@@ -440,40 +417,38 @@ function kpisHTML(model) {
   const total = num(budget.total);
   const spent = num(budget.spent);
   const pending = num(budget.pending);
-  const available = num(budget.available);
-  const rate = num(budget.executionRate);
+  const income = num(budget.incomeReceived);
+  const netCash = income - spent;
 
   const spentRate = total > 0 ? Math.round((spent / total) * 100) : 0;
   const pendingRate = total > 0 ? Math.round((pending / total) * 100) : 0;
-  const availableRate = total > 0 ? clamp(Math.round((available / total) * 100), 0, 100) : 0;
-  const negative = available < 0;
+  const incomeRate = total > 0 ? clamp(Math.round((income / total) * 100), 0, 100) : (income > 0 ? 100 : 0);
 
   const cards = [
     {
-      tone: 'accent', code: '01', icon: 'wallet', label: '预算总额',
-      value: money(total), sub: `${model.categories.length} 个预算分类 · 独立项目另计`,
+      tone: 'accent', icon: 'wallet', label: '预算总额',
+      value: money(total), sub: `${model.categories.length} 个分类 · 独立项目另计`,
       bar: total > 0 ? 100 : 0,
     },
     {
-      tone: 'violet', code: '02', icon: 'receipt', label: '已发生支出',
+      tone: 'violet', icon: 'receipt', label: '已发生支出',
       value: money(spent), sub: `已入账 · 占总额 ${spentRate}%`, bar: spentRate,
     },
     {
-      tone: 'warning', code: '03', icon: 'clock', label: '在途报销',
+      tone: 'warning', icon: 'clock', label: '在途报销',
       value: money(pending), sub: `${model.pendingCount} 笔待处理 · 占总额 ${pendingRate}%`, bar: pendingRate,
     },
     {
-      tone: negative ? 'danger' : 'success', code: '04', icon: negative ? 'alert' : 'shield', label: '可用余额',
-      value: signedMoney(available), sub: negative ? '已超出预算，请立即调整' : `剩余 ${availableRate}% 额度`,
-      bar: negative ? 100 : availableRate, negative,
+      tone: netCash < 0 ? 'danger' : 'success', icon: 'trendingUp', label: '收入已到账',
+      value: money(income), sub: `净现金流 ${signedMoney(netCash)}`,
+      bar: incomeRate,
     },
   ];
 
-  return `<div class="fin-kpis">${cards.map((card) => `<article class="fin-kpi fin-kpi--${card.tone}${card.negative ? ' is-negative' : ''}">
+  return `<div class="fin-kpis">${cards.map((card) => `<article class="fin-kpi fin-kpi--${card.tone}">
       <div class="fin-kpi-top">
-        <span class="fin-kpi-icon">${icon(card.icon, 15)}</span>
+        <span class="fin-kpi-icon">${icon(card.icon, 14)}</span>
         <span class="fin-kpi-label">${escapeHTML(card.label)}</span>
-        <span class="fin-kpi-code" aria-hidden="true">${card.code}</span>
       </div>
       <div class="fin-kpi-value">${card.value}</div>
       <div class="fin-kpi-sub">${escapeHTML(card.sub)}</div>
@@ -620,7 +595,12 @@ function budgetVizHTML(model) {
     compact: true,
     interactive: true,
     activeKey,
-    axisFormat: (value) => fmtMoney(value, { compact: true }),
+    axisFormat: (value) => {
+      const n = Math.max(0, Math.round(num(value)));
+      if (n === 0) return '¥0';
+      if (n >= 1000) return `¥${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}k`;
+      return `¥${n}`;
+    },
     emptyText: '暂无预算分类对比',
     ariaLabel: '各预算分类已支出与在途金额对比',
   });

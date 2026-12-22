@@ -83,7 +83,7 @@ test('docker-compose.yml：rm-sync 服务、必填令牌、端口映射、命名
   assert.match(text, /restart:\s*unless-stopped/);
   assert.match(text, /\$\{RM_PORT:-8787\}:8787/);
   assert.match(text, /RM_SYNC_TOKEN:\s*"\$\{RM_SYNC_TOKEN:\?/);
-  for (const key of ['RM_SYNC_TOKEN', 'RM_BOT_TOKEN', 'RM_ONEBOT_API_URL', 'RM_ONEBOT_TOKEN', 'RM_ONEBOT_WEBHOOK_TOKEN', 'RM_BACKUP_INTERVAL_MIN', 'RM_BACKUP_KEEP', 'RM_DATA_DIR', 'RM_MODE', 'TZ']) {
+  for (const key of ['RM_SYNC_TOKEN', 'RM_BOT_TOKEN', 'RM_AI_TOKEN', 'RM_ONEBOT_API_URL', 'RM_ONEBOT_TOKEN', 'RM_ONEBOT_WEBHOOK_TOKEN', 'RM_BACKUP_INTERVAL_MIN', 'RM_BACKUP_KEEP', 'RM_DATA_DIR', 'RM_MODE', 'TZ']) {
     assert.ok(text.includes(key), `compose 缺少 ${key}`);
   }
   assert.match(text, /rm_data:\/data/);

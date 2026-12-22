@@ -2,7 +2,8 @@
  * 外观与个性化 · RoboMaster Monitor
  * ---------------------------------------------------------------------------
  * 零依赖 ES module：背景（预设 / 本地自定义图片）、强调色与界面密度。
- * 配置仅保存在本机浏览器 localStorage（APPEARANCE_KEY），不上传、不进入同步与备份。
+ * 背景图仅保存在本机浏览器 localStorage（APPEARANCE_KEY），永不上传服务器；
+ * 登录用户的皮肤 / 强调色 / 界面密度偏好可同步至个人配置（/api/me/prefs）。
  *
  * 导出：
  *   APPEARANCE_KEY / DEFAULT_APPEARANCE / BACKGROUND_PRESETS / ACCENT_PRESETS
@@ -14,16 +15,26 @@
  */
 
 import { icon } from './icons.js';
+import { skinSpotSVG } from './skin-art.js';
 import { openModal, toast } from './ui.js';
 import { clamp, escapeHTML, formatBytes } from './utils.js';
 
 export const APPEARANCE_KEY = 'rm.appearance.v1';
 
 export const DEFAULT_APPEARANCE = {
+  skin: 'standard', // standard | shinkawa | cyberpunk | sketch | impasto
   background: { preset: 'none', image: '', blur: 0, dim: 0.35 }, // preset: none | aurora | grid | blueprint | carbon | mesh
   accent: 'blue', // blue | violet | emerald | amber | rose | teal
   density: 'comfortable', // comfortable | compact
 };
+
+export const SKIN_PRESETS = [
+  { id: 'shinkawa', name: '锋墨机甲', desc: '暖白碎墨剪影 · 猩红 ! 警示', theme: 'light', thumb: '/assets/themes/shinkawa-hero.jpg', palette: ['#fbf7ee', '#142336', '#cf242b', '#28636d', '#d9a441'] },
+  { id: 'cyberpunk', name: '赛博霓虹', desc: '多彩光效 · 斜切玻璃 HUD', theme: 'dark', thumb: '/assets/themes/cyberpunk-hero.jpg', palette: ['#05060e', '#00f0ff', '#ff2a85', '#b86bff', '#39ff9f'] },
+  { id: 'sketch', name: '手绘手账', desc: '暖米纸纹 · 钢笔与荧光笔', theme: 'light', thumb: '/assets/themes/sketch-hero.jpg', palette: ['#f4efe4', '#2c2722', '#f7d252', '#8cc49d', '#f29a8c'] },
+  { id: 'impasto', name: '重彩工坊', desc: '油画厚涂 · 烫金浮雕画框', theme: 'dark', thumb: '/assets/themes/impasto-hero.jpg', palette: ['#0c1626', '#d4aa57', '#9c2836', '#38a8a3', '#4ea885'] },
+  { id: 'standard', name: '现代工作台', desc: '简洁深/浅双色默认界面', theme: null, thumb: '', palette: ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899'] },
+];
 
 export const BACKGROUND_PRESETS = [
   { id: 'none', name: '无背景', desc: '纯色表面' },
@@ -35,18 +46,19 @@ export const BACKGROUND_PRESETS = [
 ];
 
 export const ACCENT_PRESETS = [
-  { id: 'blue', name: '天青蓝', color: '#60cdff' },
-  { id: 'violet', name: '星云紫', color: '#b7a4ff' },
-  { id: 'emerald', name: '极光绿', color: '#5fe0b0' },
-  { id: 'amber', name: '熔岩橙', color: '#ffb454' },
-  { id: 'rose', name: '霓虹粉', color: '#ff8fbe' },
-  { id: 'teal', name: '深海青', color: '#4fd6e8' },
+  { id: 'blue', name: '天青蓝', color: '#58a6ff' },
+  { id: 'violet', name: '星云紫', color: '#a792ff' },
+  { id: 'emerald', name: '极光绿', color: '#3ecf8e' },
+  { id: 'amber', name: '熔岩橙', color: '#f5b041' },
+  { id: 'rose', name: '霓虹粉', color: '#f472b6' },
+  { id: 'teal', name: '深海青', color: '#38bdf8' },
 ];
 
 /* --------------------------------------------------------------------------
    Internal constants
    -------------------------------------------------------------------------- */
 
+const SKIN_IDS = new Set(SKIN_PRESETS.map((skin) => skin.id));
 const PRESET_IDS = new Set(BACKGROUND_PRESETS.map((preset) => preset.id));
 const ACCENT_IDS = new Set(ACCENT_PRESETS.map((accent) => accent.id));
 const DENSITIES = ['comfortable', 'compact'];
@@ -64,6 +76,7 @@ const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|svg|bmp|avif)$/i;
 const QUOTA_TOAST = '本地存储空间不足，背景图可能过大';
 
 let warnedImageLength = 0;
+let lastAppliedSkin = '';
 
 /* --------------------------------------------------------------------------
    Validation & storage helpers
@@ -71,6 +84,7 @@ let warnedImageLength = 0;
 
 function cloneDefault() {
   return {
+    skin: DEFAULT_APPEARANCE.skin,
     background: { ...DEFAULT_APPEARANCE.background },
     accent: DEFAULT_APPEARANCE.accent,
     density: DEFAULT_APPEARANCE.density,
@@ -89,6 +103,9 @@ function normalizeDim(value) {
 
 function normalizeAppearance(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const skin = typeof src.skin === 'string' && SKIN_IDS.has(src.skin)
+    ? src.skin
+    : DEFAULT_APPEARANCE.skin;
   const bgRaw = src.background && typeof src.background === 'object' ? src.background : {};
   const preset = typeof bgRaw.preset === 'string' && PRESET_IDS.has(bgRaw.preset)
     ? bgRaw.preset
@@ -102,18 +119,20 @@ function normalizeAppearance(raw) {
   const density = typeof src.density === 'string' && DENSITY_IDS.has(src.density)
     ? src.density
     : DEFAULT_APPEARANCE.density;
-  return { background: { preset, image, blur, dim }, accent, density };
+  return { skin, background: { preset, image, blur, dim }, accent, density };
 }
 
 function mergeAppearance(base, patch) {
   const src = base && typeof base === 'object' ? base : {};
   const baseBg = src.background && typeof src.background === 'object' ? src.background : {};
   const out = {
+    skin: src.skin,
     background: { ...DEFAULT_APPEARANCE.background, ...baseBg },
     accent: src.accent,
     density: src.density,
   };
   if (patch && typeof patch === 'object') {
+    if ('skin' in patch) out.skin = patch.skin;
     if (patch.background && typeof patch.background === 'object') {
       const bg = patch.background;
       if ('preset' in bg) out.background.preset = bg.preset;
@@ -236,6 +255,20 @@ export function applyAppearance(appearance = loadAppearance()) {
     if (root.dataset) {
       root.dataset.accent = app.accent;
       root.dataset.density = app.density;
+      if (app.skin && app.skin !== 'standard') root.dataset.skin = app.skin;
+      else delete root.dataset.skin;
+    }
+    try {
+      const storage = getStorage();
+      if (storage) storage.setItem('rm-skin', app.skin || 'standard');
+    } catch (_) {}
+    if (lastAppliedSkin !== app.skin) {
+      lastAppliedSkin = app.skin;
+      try {
+        if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('rm:skin', { detail: { skin: app.skin || 'standard' } }));
+        }
+      } catch (_) {}
     }
     const style = root.style;
     if (style && typeof style.setProperty === 'function') {
@@ -534,7 +567,31 @@ function panelHTML(raw) {
   }).join('');
   const densityHint = DENSITY_INFO[app.density]?.hint || '';
 
+  const skinCards = SKIN_PRESETS.map((skin) => {
+    const active = app.skin === skin.id;
+    const thumbStyle = skin.thumb ? ` style="background-image:url('${escapeHTML(skin.thumb)}')"` : '';
+    const dots = (skin.palette || []).map((c) => `<i style="background:${escapeHTML(c)}"></i>`).join('');
+    return `<button type="button" class="ap-skin-card${active ? ' active' : ''}" data-ap-skin="${escapeHTML(skin.id)}" data-skin-id="${escapeHTML(skin.id)}" aria-pressed="${active}" title="${escapeHTML(`${skin.name} · ${skin.desc}`)}">
+      <span class="ap-skin-thumb"${thumbStyle} aria-hidden="true"><span class="ap-skin-spot">${skinSpotSVG(skin.id)}</span></span>
+      <span class="ap-skin-meta">
+        <span class="ap-skin-name">${escapeHTML(skin.name)}</span>
+        <span class="ap-skin-desc">${escapeHTML(skin.desc)}</span>
+        <span class="ap-skin-palette" aria-hidden="true">${dots}</span>
+      </span>
+      <span class="ap-preset-check" aria-hidden="true">${icon('check', 12)}</span>
+    </button>`;
+  }).join('');
+
   return `
+    <section class="ap-section" aria-labelledby="ap-sec-skin">
+      <div class="ap-section-head">
+        <div class="ap-section-head-main">
+          <div class="ap-section-title" id="ap-sec-skin">${icon('layers', 15)}艺术风格 / 主题皮肤</div>
+          <div class="ap-section-sub">整站切换不同艺术语言（布局轮廓、材质肌理、边框、字体、进度条与主视觉插画）</div>
+        </div>
+      </div>
+      <div class="ap-skin-grid" role="group" aria-label="艺术风格">${skinCards}</div>
+    </section>
     <section class="ap-section" aria-labelledby="ap-sec-bg">
       <div class="ap-section-head">
         <div class="ap-section-head-main">
@@ -555,7 +612,7 @@ function panelHTML(raw) {
         </span>
       </div>
       <input type="file" class="ap-file-input" data-ap-file accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden>
-      <div class="ap-note">${icon('info', 12)}<span>图片仅存本机浏览器 localStorage，不上传、不进入同步/备份。</span></div>
+      <div class="ap-note">${icon('info', 12)}<span>背景图片仅保存在本机浏览器 localStorage，不上传服务器；登录用户的皮肤 / 强调色 / 密度偏好可同步至个人配置。</span></div>
     </section>
     <section class="ap-section" aria-labelledby="ap-sec-effects">
       <div class="ap-section-head">
@@ -689,7 +746,7 @@ export function openAppearancePanel(options = {}) {
 
   return openModal({
     title: '外观与个性化',
-    subtitle: '背景图、主题强调色与界面密度 · 仅保存在本机浏览器',
+    subtitle: '背景图、主题强调色与界面密度 · 背景图仅存本机浏览器，登录偏好可同步',
     iconName: 'sparkles',
     size: 'lg',
     body: `<div class="ap-root" data-ap-root>${panelHTML(current)}</div>`,
@@ -712,6 +769,21 @@ export function openAppearancePanel(options = {}) {
         const root = el.querySelector('[data-ap-root]');
         if (!root || !root.contains(target)) return;
 
+        const skinBtn = target.closest('[data-ap-skin]');
+        if (skinBtn) {
+          const id = String(skinBtn.dataset.apSkin || '');
+          if (!SKIN_IDS.has(id)) return;
+          const preset = SKIN_PRESETS.find((s) => s.id === id);
+          commit({ skin: id });
+          if (preset?.theme && typeof opts.onThemeSuggest === 'function') {
+            opts.onThemeSuggest(preset.theme, id);
+          } else if (preset?.theme && typeof document !== 'undefined') {
+            document.documentElement.dataset.theme = preset.theme;
+          }
+          refresh(el, `[data-ap-skin="${id}"]`);
+          toast(`已切换至「${preset?.name || id}」风格`, 'success', { key: 'skin-switch' });
+          return;
+        }
         const presetBtn = target.closest('[data-ap-preset]');
         if (presetBtn) {
           const id = String(presetBtn.dataset.apPreset || '');

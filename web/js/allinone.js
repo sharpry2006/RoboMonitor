@@ -209,7 +209,7 @@ export function openQuickActions(handlers = {}) {
         { label: '任务协作', sub: '轻量任务 · 未完成 / 完成 · 日周月赛季', icon: 'checkCircle', run: () => navigate?.('tasks') },
         { label: '文档归档', sub: 'Markdown 文档 · 导入 / 导出 / 模板', icon: 'file', run: () => navigate?.('docs') },
         { label: '车辆与 3D', sub: 'STEP / SLDPRT 预览与零件', icon: 'car', run: () => navigate?.('vehicles') },
-        { label: '外观与个性化', sub: '背景图 · 强调色 · 界面密度', icon: 'sparkles', run: () => (handlers.openAppearance ? handlers.openAppearance() : openAppearancePanel()) },
+        { label: '外观与个性化', sub: '皮肤 · 背景图（仅本机）· 强调色 · 密度', icon: 'sparkles', run: () => (handlers.openAppearance ? handlers.openAppearance() : openAppearancePanel()) },
         { label: '打开 SolidWorks', sub: '本机快捷启动', icon: 'cube', run: () => launchShortcut?.('solidworks') },
       ],
     },
@@ -382,7 +382,7 @@ export function extraCommandItems(state, handlers = {}) {
     },
     {
       id: 'act:appearance', isAction: true, group: '快捷操作', title: '外观与个性化（背景图 / 强调色 / 密度）',
-      sub: '更换背景图片、主题强调色与界面密度，仅保存在本机浏览器', aliases: '外观 背景 背景图 壁纸 主题色 强调色 密度 个性化 appearance theme',
+      sub: '更换艺术风格、背景图片、强调色与界面密度；背景图仅保存在本机浏览器，登录偏好可同步至个人配置', aliases: '外观 背景 背景图 壁纸 主题色 强调色 密度 个性化 appearance theme',
       icon: 'sparkles', action: () => (handlers.openAppearance ? handlers.openAppearance() : openAppearancePanel()),
     },
   );

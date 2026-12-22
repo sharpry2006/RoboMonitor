@@ -939,6 +939,7 @@ function shellHTML(S) {
     <span class="tl-qh-item"><code>明天</code>截止</span>`;
   return `<div class="tl-page">
     ${pageHead({
+      eyebrow: 'WORKFLOW · TASKS',
       title: '任务协作',
       subtitle: '轻量飞书式任务：只有「未完成 / 完成」两种状态；按日 / 周 / 月 / 赛季颗粒度布置，多负责人协作；所有任务以 Markdown 保存在 Vault，可在「文档归档」查看与导出。',
       actions: `<button class="btn subtle" type="button" data-action="refresh" title="重新读取 Vault 中的任务">${icon('refresh', 15)}<span>刷新</span></button><button class="btn primary" type="button" data-action="new-task" title="新建任务（N）">${icon('plus', 15)}<span>新建任务</span></button>`,

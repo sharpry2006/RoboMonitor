@@ -2,7 +2,7 @@
 
 > 把一支 RoboMaster 战队的**研发进度、预算健康、队员负荷、加工/赞助、3D 原理图与打印机状态**放进一个本地优先的「战情台」。
 >
-> 界面参考 Magpie / WinUI 3 的扁平分层风格：五级实色表面 + 1px 描边、扁平语义标签、左侧导航、深浅主题；**零 npm 依赖、零构建步骤**，3D 渲染完全留在本机浏览器。
+> 界面默认采用 Obsidian-Slate 深色 / Alabaster-Paper 浅色现代工作台风格，并内置 5 套可实时切换的艺术风格皮肤（锋墨机甲 / 赛博霓虹 / 手绘手账 / 重彩工坊 / 现代工作台）；**零 npm 依赖、零构建步骤**，3D 渲染完全留在本机浏览器。
 
 ![总览（深色主题）](docs/screenshots/dashboard-dark.png)
 
@@ -12,15 +12,15 @@
 - **一屏战情**：队伍总进度（机械 / 电控 / 算法 / 硬件 / 运营五组等权）、单车四维进度、预算检测、最新流水、报销进度、额外项目、任务脉冲、队员负荷、加工商、赞助商与打印机。
 - **Markdown 三支柱（V2）**：`#/display` 对外展示大屏（时钟 / 队伍与车辆模块进度 / 任务总览 / 队员任务 / 全屏 / 自动刷新，未登录也可查看）、`#/tasks` 轻量任务协作（仅未完成 / 完成两态、日 / 周 / 月 / 赛季、多负责人、按时间 / 按人 / 按车三视图、智能快捷输入、乐观更新、已完成折叠）、`#/docs` 文档与归档（模板新建、Markdown Vault、所见即所得编辑、自动保存、冲突副本、导入导出、大纲与阅读模式）。数据以 Markdown + YAML frontmatter 保存在浏览器 Vault（IndexedDB / localStorage / 本地文件夹），可从现有平台数据一键生成种子，详见 [docs/V2-PROPOSAL.md](docs/V2-PROPOSAL.md)。
 - **WYSIWYG 所见即所得块编辑器（飞书级体验）**：直接操作渲染后的正文，不显示 Markdown 源码；支持段落 / 标题 / 无序与有序列表 / 待办 / 引用 / 代码块 / 表格（表格上方 ＋行 / ＋列 / －行 / －列 实时增删，焦点自动落位）/ 分割线。选区浮出格式工具栏（加粗 / 斜体 / 删除线 / 行内代码 / 链接 / 文字颜色 / 背景高亮 / 清除格式），块左侧 `+` 打开 13 类插入菜单（含图片、文件）、`⋮⋮` 拖拽排序或打开块菜单（上移 / 下移 / 复制 / 在下方插入 / 删除），大纲随滚动高亮当前章节；支持 **文字颜色与背景高亮调色板**（顶部工具栏 / 选区浮动工具栏 / 右键菜单，Markdown 以 `<span style="color:…;background-color:…">` 安全白名单持久化）、**右键上下文菜单**（格式 / 颜色 / 剪切复制粘贴 / 块操作 / 表格行列操作）、**本地图片与文件附件**（工具栏按钮、`+` 插入菜单、斜杠命令、粘贴图片、拖拽文件；附件保存在 Vault `attachments/`，Markdown 使用相对路径引用，可在本地文件夹 Vault 中成为真实文件，重新打开自动恢复显示并支持下载）；支持 Markdown 快捷输入、斜杠菜单、块级键盘操作、粘贴纯文本自动拆段、HTML 白名单转义。**无缝自动保存**：输入停顿 600ms 自动落盘，切换文档 / 新建 / 导入 / 离开页面 / 切换存储前自动补存最新修改，不再弹出「放弃未保存的修改」确认框；空标题自动回退为标题/首行/未命名文档；仅在保存失败或发生外部修改冲突时中止切换并提示。
-- **用户认证与角色权限**：可选启用登录（首个管理员通过登录页或 `/api/auth/setup` 初始化）；`admin` / `lead` / `member` / `viewer` 四级角色与组别（机械 / 电控 / 算法 / 硬件 / 运营），支持个人页面配置与角色模板；密码使用 `scrypt` 加盐哈希、HttpOnly 会话 Cookie、连续失败锁定。未初始化用户时行为与未启用认证完全一致。
+- **用户认证与角色权限**：可选启用登录（全新本地库默认免登录直接进入，可通过顶栏 `⋯` 菜单「启用登录保护」或 `/api/auth/setup` 初始化首个管理员）；`admin` / `lead` / `member` / `viewer` 四级角色与组别（机械 / 电控 / 算法 / 硬件 / 运营），支持个人页面配置与角色模板；密码使用 `scrypt` 加盐哈希、HttpOnly 会话 Cookie、连续失败锁定。未初始化用户时行为与未启用认证完全一致。
 - **赛季与归档**：`#/seasons` 支持新建赛季、归档旧赛季并填写归档说明、只读回看历史赛季快照（车辆 / 任务 / 预算 / 队员统计）。
 - **车辆 3D 整车设计临时预览**：主要接受 `.step/.stp` 与 `.sldprt/.sldasm`——STEP 在浏览器本地解析并**按真实曲线采样**（`LINE` / `CIRCLE` / `ELLIPSE` / `B_SPLINE_CURVE_WITH_KNOTS` / `POLYLINE`；整圆、圆弧 `same_sense`、样条控制点与 knots 求值）后生成密集线框，再用 Canvas 2D 做实时 3D 投影（拖动旋转、滚轮缩放、自动旋转、视角复位）；可见几何边界框自动剔除未引用控制点与轴心点，齿轮齿形/圆孔/圆角/样条轮廓都能正确显示。SLDPRT 识别 OLE 复合文档并提取内嵌 PNG/JPEG 缩略图，没有缩略图时给出文件信息与一键用 SolidWorks 打开；同时保留 PNG / JPG / WebP / GIF / SVG 图片兜底。文件只存在浏览器内存（Blob URL），**不上传、不入库**；不导入时显示内置参考原理图。
 - **标准件 / 加工件采购与整批报价**：每台车下都有标准件清单与加工件清单（名称/规格、数量、单价、小计、供应商/加工商），按供应商分组小计，支持填写整批议价总价与说明、计算节省额并一键复制询价清单；加工商可收藏为「优质供应商」在采购中优先展示；内置铨洲智造、XCNC 极限智造、嘉立创 CNC、魔猴网、裕禾智造、CNC71 等在线 CNC 报价入口。
 - **在编车辆维护**：四维进度平均达到 100% 的车辆自动转为「正式在编」，在车辆维护页（`#/maintenance`）可实时切换待命中 / 调试中 / 维护中 / 退役并记录状态变更历史；研发中车辆进度同页跟进。
 - **All-in-One 总控层**：顶栏提醒中心铃铛（自动汇总逾期任务、待处理报销、预算预警、维护中车辆、打印异常、赞助/项目节点等）、快捷操作面板（新建 / 导入 / 分析 / CNC 报价入口）、一键 Markdown 队伍战报（复制/下载）、全局 Ctrl+K 搜索扩展到加工商/赞助商/预算分类/采购零件/在编车辆，以及全车队「采购与报价中心」（`#/procurement`）。
-- **文档 / 表格智能导入**：顶栏导入按钮与任务、队员、车辆、财务、加工商、赞助商、车辆零件等列表页均支持上传 CSV / TSV / Markdown / JSON / Excel(.xlsx) / Word(.docx) 或粘贴文本，自动识别目标、智能列映射（中英文别名、枚举同义词、日期/金额/关联记录解析）、预览校验后批量写入；文件只在浏览器本地解析，不上传服务器。
+- **文档 / 表格智能导入**：顶栏 `⋯` 菜单及快捷操作面板、以及任务、队员、车辆、财务、加工商、赞助商、车辆零件等列表页均支持上传 CSV / TSV / Markdown / JSON / Excel(.xlsx) / Word(.docx) 或粘贴文本，自动识别目标、智能列映射（中英文别名、枚举同义词、日期/金额/关联记录解析）、预览校验后批量写入；文件只在浏览器本地解析，不上传服务器。
 - **AI 分析 API（多 Agent 协作）**：`/api/ai/manifest`、`/api/ai/snapshot`（ETag/304、compact）、`/api/ai/report`（Markdown 战报）、`/api/ai/query`（意图 + 回答 + 数据切片）、`/api/ai/apply`（`baseUpdatedAt/baseRev` 条件批量写、冲突 409、单事务 ≤500 条、server 模式分配 rev）；支持 `X-Agent-Id` 标识与 `RM_AI_TOKEN` 鉴权，具体见 [docs/API.md](docs/API.md)。
-- **外观与个性化**：设置页/快捷操作/命令面板打开「外观与个性化」——6 套背景预设（极光深空 / 工程网格 / 工程蓝图 / 碳纤维 / 等距网格 / 无背景）或上传本地背景图（自动压缩，仅存本机浏览器 localStorage），可调模糊与暗化遮罩；6 种强调色（天青蓝 / 星云紫 / 极光绿 / 熔岩橙 / 霓虹粉 / 深海青）；舒适 / 紧凑两档界面密度；深浅主题各自适配。
+- **外观与个性化（5 套可切换艺术风格 + 105 枚专属视觉资产）**：支持 **锋墨机甲**（暖白碎墨剪影 · 藏青重装 · 猩红 `!` 警示 · 融合本地碎墨主视觉）、**赛博霓虹**（多彩全息光效 · 45° 斜切玻璃 HUD · 机甲机库主视觉）、**手绘手账**（暖米速写纸 · 钢笔描边 · 荧光笔与和纸胶带 · 爆炸图线稿）、**重彩工坊**（亚麻画布厚涂 · 烫金浮雕画框 · 古典油画机甲 · 火漆印章）、**现代工作台**（默认深/浅 Obsidian-Slate / Alabaster-Paper）；每套皮肤配有 15 枚彩色导航图标、侧边栏吉祥物、品牌微徽记、页面标题徽记、装饰分割条、角标与空态场景插画（共 105 枚纯内联 SVG，[skin-art.js](web/js/skin-art.js)）；可通过顶栏 `⋯` 菜单、外观弹窗（含色卡条与徽记预览）或 `Ctrl K` 命令面板一键实时切换，另含 6 套背景预设 / 本地背景图上传、6 种强调色与舒适 / 紧凑两档密度（背景图仅存本机浏览器 `localStorage['rm.appearance.v1']`、永不上传；登录用户的皮肤/强调色/密度偏好可防抖同步至 `/api/me/prefs`；`rm-skin` 提供首屏防闪烁镜像）。
 - **车辆图标 / 主题色 / 负责人自定义**：每台车可单独选择图标（16 种）与主题色（6 种），或按车型自动映射（英雄=盾牌、步兵=准星、哨兵=雷达、工程=扳手、空中=火箭）；车辆选择、详情、进度矩阵、维护页、采购中心与命令面板统一生效；车辆详情页可直接下拉切换负责人、调整显示顺序、一键打开图标样式弹窗。
 - **快捷启动**：顶部与车辆页一键打开 SolidWorks、Bambu Studio、RoboMaster 论坛；自动探测常见安装位置、注册表与开始菜单，也可以在设置中填写路径。
 - **打印机接入**：直接复用 `bambu-auto-notify` 的 `data/`（`print_log.csv` 与 `config.json`），读取 CSV 历史并连接局域网 MQTT 获取实时状态、进度与错误；支持页面刷新 CSV 与粘贴导入。
@@ -38,17 +38,17 @@
 | --- | --- |
 | ![采购与报价中心](docs/screenshots/procurement-dark.png) | ![车辆与 3D](docs/screenshots/vehicles-dark.png) |
 
-| 车辆与 3D 原理图 | 财务预算 |
+| 财务预算 | 进度跟踪 |
 | --- | --- |
-| ![车辆与 3D](docs/screenshots/vehicles-dark.png) | ![财务预算](docs/screenshots/finance-dark.png) |
+| ![财务预算](docs/screenshots/finance-dark.png) | ![进度跟踪](docs/screenshots/progress-dark.png) |
 
-| 进度跟踪 | 队员进度 |
+| 队员进度 | 打印机与制造 |
 | --- | --- |
-| ![进度跟踪](docs/screenshots/progress-dark.png) | ![队员进度](docs/screenshots/members-dark.png) |
+| ![队员进度](docs/screenshots/members-dark.png) | ![打印机](docs/screenshots/printers-dark.png) |
 
-| 打印机与制造 | 加工商 / 赞助商 |
+| 加工商 / 赞助商 | 设置与系统 |
 | --- | --- |
-| ![打印机](docs/screenshots/printers-dark.png) | ![加工商](docs/screenshots/manufacturers-dark.png) |
+| ![加工商](docs/screenshots/manufacturers-dark.png) | ![设置](docs/screenshots/settings-dark.png) |
 
 > 截图由 `scripts/ui-audit.mjs` 在本机真实运行的服务上生成（2026-12-20，1480px 视口，深色主题；`docs/screenshots/*-light.png` 为浅色主题）。浅色主题可在右上角切换。
 
@@ -150,15 +150,14 @@ docker compose logs -f rm-sync
 - `Ctrl + K`（macOS 为 `⌘ + K`）打开全局命令面板：搜索页面、车辆、队员、任务、项目、加工商、赞助商、预算分类、采购零件、在编车辆，或直接触发导入表格、生成战报、导出采购 CSV、快捷启动等动作。
 - 右上角主题按钮在深色 / 浅色之间切换；首次默认跟随系统。
 - 顶栏同步胶囊显示「本地模式 / 已同步 / 同步中 / 同步异常」，点击可配置或立即同步。
-- 顶栏依次提供：导入表格/文档、快捷操作、提醒中心铃铛（未读紧急+关注数量角标）。
-- 启用登录后，顶栏显示当前用户头像 / 姓名，可打开「我的账号」退出登录或修改密码；管理员可在设置页管理用户、角色与角色 / 组别默认页面模板。
+- 顶栏精简为高频控件：全局搜索、快捷操作 `+`、提醒中心铃铛、同步状态胶囊、主题切换与 `⋯` 更多菜单（收纳导入表格、一键战报、5 套皮肤即时切换、外观与个性化，以及「启用登录保护」/「我的账号」等账户入口）。
 
 ## 架构
 
 ```text
 ┌──────────────────────────── 本机（local 模式）────────────────────────────┐
 │ 浏览器 UI（原生 ESM）                                                      │
-│  · Magpie/WinUI 风格界面      · 车辆 3D 全息预览（本机 CSS/GPU 变换）       │
+│  · 5 套可切换艺术风格皮肤      · 车辆 3D 全息预览（本机 CSS/GPU 变换）       │
 │  · 导入原理图 → Blob URL 临时预览，不上传、不入库                          │
 │                              │ /api（仅 127.0.0.1）                         │
 │ Node 本地进程（零 npm 依赖）                                               │
@@ -210,7 +209,7 @@ docker compose logs -f rm-sync
 | 主题 | 跟随系统 / 浅色 / 深色；主题切换即时生效 |
 | 同步服务器地址 / 令牌 / 间隔 / 自动同步 | 对应 `syncServerUrl` / `syncToken` / `syncIntervalSec` / `autoSync` |
 | SolidWorks 路径 / Bambu Studio 路径 / 论坛 URL | 留空时自动探测；路径只在本机保存 |
-| Bambu 数据目录 | 默认 `D:\Fishdsh\bambu-auto-notify\bambu-auto-notify\data`；可在设置中修改 |
+| Bambu 数据目录 | 默认留空（自动回退到仓库内 `integrations/bambu-auto-notify/data`）；可在设置页填写或通过 `RM_BAMBU_DATA_DIR` 指定 |
 | 自动导入 CSV / 启用 MQTT | 控制 `print_log.csv` 轮询与局域网打印机实时连接 |
 
 ### 环境变量
@@ -240,7 +239,7 @@ docker compose logs -f rm-sync
 
 ## 打印机接入（Bambu / 拓竹）
 
-数据来源是你已有的 `D:\Fishdsh\bambu-auto-notify\bambu-auto-notify`：
+可复用本地的 `bambu-auto-notify` 数据目录（在设置页或 `RM_BAMBU_DATA_DIR` 指定）：
 
 - `data/print_log.csv`：`机器名称, 任务名称, 开始时间, 完成时间, 结果`
 - `data/config.json`：机器人凭据与 `printers[]`（`name` / `ip` / `access_code` / `serial`）
@@ -335,7 +334,7 @@ http://<同步服务器地址>:8787/api/bot/onebot
 
 - local 模式默认只监听 `127.0.0.1`；未初始化用户时无登录，初始化首个管理员（`/api/auth/setup` 或登录页）后启用用户认证：写接口按 `admin` / `lead` / `member` / `viewer` 角色校验，会话为 HttpOnly `rm_session` Cookie（30 天），密码以 `scrypt` 加盐哈希保存，登录连续失败锁定 30 秒。请设置足够强的密码，且不要直接暴露到公网；若需跨机访问，请放在可信内网或加一层反向代理/认证。
 - 认证启用后的 local 模式，静态资源、`/api/health`、`/api/auth/*` 公开接口与 `/api/ai/*` 仍免用户会话（`/api/ai/*` 依赖本机 Host 校验且只读/条件写；多人共用本机请留意）；其余 `/api/**` 需要已登录会话。
-- server 模式除 `/api/health` 与 `/` 外均要求 Bearer 令牌；请使用足够长的随机 `RM_SYNC_TOKEN`，不要把令牌写进前端、日志或提交到 Git。Docker Compose 中未设置令牌会直接报错。
+- server 模式除 `/api/health` 与 `/` 外均要求 Bearer 令牌（若未配置 `RM_SYNC_TOKEN` 将跳过鉴权并在启动日志发出 WARN，请务必配置强随机令牌）；Docker Compose 中未设置 `RM_SYNC_TOKEN` 会直接报错。
 - 打印机 `access_code`、QQ 机器人 `app_secret` 等只存在你本机的参考项目中；本项目不读取、不输出、不同步这些字段。
 - 同步通道在 Docker 部署下默认是明文 HTTP；跨公网请使用 HTTPS 反向代理（Caddy / Nginx / Cloudflare Tunnel 等）或内网 VPN。
 - 3D 导入图片在浏览器本地解析；本项目不提供图片上传接口。仍建议只导入可信来源的图片文件。
@@ -379,7 +378,7 @@ RoboMasterMonitor/
 ## 开发与测试
 
 ```bash
-# 后端 + 同步 + 打印机解析 + 机器人 + 认证 + AI API + V2 Vault/编辑器等自动化测试（零依赖，当前 263 项）
+# 后端 + 同步 + 打印机解析 + 机器人 + 认证 + AI API + V2 Vault/编辑器等自动化测试（零依赖，当前 271 项）
 node --test
 # 或
 npm test
@@ -398,13 +397,13 @@ node scripts/ui-smoke.mjs --base http://127.0.0.1:8787
 
 - 后端测试使用临时目录与临时端口，不访问真实打印机、不读取真实 `config.json`，不会发送 QQ 消息。
 - 前端是原生 ESM，没有打包步骤；修改 `web/` 后刷新浏览器即可（静态文件 `Cache-Control: no-cache`）。
-- 当前基线（2026-12-21）：`tests/` 26 个文件 266 项全通过；`check:web` 38 个 JS 模块、157 个相对导入、26 个 `index.html` 资源；`test:integration` 19/19 通过。V2 三支柱与 WYSIWYG 编辑器另有 Chrome CDP 验证（任务页 9/9、编辑器 6/6、表格行列增删、块拖拽排序、只读、文档切换/新建/离开路由自动保存无确认框、空标题回退、选区浮动工具栏、块插入与块菜单、大纲滚动联动、文字颜色/高亮及 Markdown 持久化、右键菜单与颜色子菜单、图片/文件附件插入与重新打开恢复、粘贴图片全部通过，0 控制台错误）。
+- 当前基线（2026-12-22）：`tests/` 26 个文件 271 项全通过；`check:web` 39 个 JS 模块、160 个相对导入（含路由级与大弹窗动态 `import()`）、27 个 `index.html` 资源；`test:integration` 19/19 通过；静态资源支持内存缓存、预压缩 gzip 与弱 `ETag` / `304`（含 `Vary: Accept-Encoding`）；`app.js` 静态启动图 15 个模块（428.0 KiB）。后台刷新已升级为稳定数据指纹（`stableSig`）+ 离屏原子双缓冲替换，根除无操作页面闪烁；全站已上线 5 套可切换艺术风格皮肤（`shinkawa` / `cyberpunk` / `sketch` / `impasto` / `standard`），每套均带 15 枚彩色导航图标、吉祥物、品牌/标题徽记、装饰分割条、角标与空态场景插画（共 105 枚纯内联 SVG，全部已挂载）。
 - 接口与数据模型细节见 [`docs/API.md`](docs/API.md) 与 [`docs/CONTRACT.md`](docs/CONTRACT.md)；QQ 机器人接入细节见 [`docs/QQ-BOT.md`](docs/QQ-BOT.md)。
 
 ## 已知限制与说明
 
 - **3D 预览**：STEP / STP 由本地轻量解析器提取线框边与三角网格（AP242 三角面或 BREP 点/边/面），并对 `CIRCLE`/`ELLIPSE`（整圆 32 段、圆弧按角度自适应）与 `B_SPLINE_CURVE_WITH_KNOTS`（de Boor 采样 8–48 点）做曲线采样，用 Canvas 2D 做实时 3D 正交投影，适合预览零件/整车轮廓与结构；不包含曲面填充/三角化（线框无实体面）、`TRIMMED_CURVE` 等复杂曲线回退直线，有理 B 样条忽略权重；SLDPRT / SLDASM 为 SolidWorks 专有格式，仅提取内嵌缩略图或文件信息，完整几何请在 SolidWorks 中打开或另存为 STEP 再导入。导入文件不持久化是设计选择（「临时预览」）。
-- **外观个性化存储**：背景图（dataURL）、强调色与密度保存在本机浏览器 `localStorage['rm.appearance.v1']`，不进入后端 localSettings、不同步、不进 JSON 导出与备份；清理浏览器站点数据或点击「恢复默认」即可重置。
+- **外观个性化存储**：背景图（dataURL）仅保存在本机浏览器 `localStorage['rm.appearance.v1']`，绝不上传服务器、不同步、不进 JSON 导出与备份；登录用户的皮肤/强调色/密度及背景预设参数（不含图片）会防抖同步到 `/api/me/prefs`。清理浏览器站点数据或点击「恢复默认」即可重置。
 - **SolidWorks / Bambu Studio 快捷启动**在 Windows 上通过路径探测 + `spawn` 实现；未检测到时可在设置中填写路径。Linux/macOS 上自动探测与启动能力有限，论坛外链仍可用。
 - **Docker 镜像未在本环境实际构建**（Docker 守护进程未运行）；Compose 变量与配置已校验。请在有 Docker 的环境执行 `docker compose up -d --build`，首次启动后查看健康检查。
 - **MQTT 为自实现最小客户端**，只读订阅、不控制打印机；拓竹固件字段如有变化可能需要调整解析（`src/printers.mjs` / `src/bambu-mqtt.mjs`）。未收到上报时状态显示「已连接 / 未知」或「离线」。
@@ -414,7 +413,7 @@ node scripts/ui-smoke.mjs --base http://127.0.0.1:8787
 - **V2 页面截图未更新**：`docs/screenshots/` 仍只有早期主数据页面（深/浅主题各 11 张），大屏 / 任务 / 文档 / 赛季页面截图待补。
 - **QQ 机器人**只提供查询与 OneBot webhook 适配，不包含 QQ 登录协议；官方机器人主动推送受平台权限限制。OneBot 事件发送失败只记日志、不重试。
 - **示例数据**仅用于首次展示；真实赛季数据请自行录入或通过同步服务器获取。示例数据中的姓名、金额、供应商均为演示内容。
-- 本机参考数据目录默认写死为 `D:\Fishdsh\bambu-auto-notify\bambu-auto-notify\data`（可在设置页修改，或通过 `RM_BAMBU_DATA_DIR` 指定）；在 Linux/macOS 或 Docker 中不使用该路径。
+- Bambu 数据目录默认留空（存在时自动回退至 `<repo>/integrations/bambu-auto-notify/data`，也可在设置页填写或通过 `RM_BAMBU_DATA_DIR` 指定）；在 Linux/macOS 或 Docker 中不使用 Windows 路径。
 
 ## 文档
 

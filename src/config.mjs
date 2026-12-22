@@ -17,7 +17,7 @@ export const DEFAULT_LOCAL_SETTINGS = Object.freeze({
   solidworksPath: '',
   bambuStudioPath: '',
   forumUrl: 'https://bbs.robomaster.com',
-  bambuDataDir: 'D:\\Fishdsh\\bambu-auto-notify\\bambu-auto-notify\\data',
+  bambuDataDir: '',
   bambuAutoImport: true,
   bambuMqttEnabled: true,
   dashboardLayout: null,

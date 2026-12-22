@@ -431,7 +431,7 @@ function fleetHTML(ctx) {
         <div class="section-sub">拓竹局域网 MQTT 实时快照 · 页面每 30 秒自动同步</div>
       </div>
       <div class="prt-fleet-summary">
-        <span class="prt-summary-pill"><span class="dot success"></span>在线 <b>${online}</b> / 共 <b>${total}</b> 台</span>
+        <span class="prt-summary-pill"><span class="dot ${online > 0 ? 'success' : 'neutral'}"></span>在线 <b>${online}</b> / 共 <b>${total}</b> 台</span>
         <span class="prt-summary-pill"><span class="dot accent"></span>正在打印 <b>${printing}</b></span>
         ${paused ? `<span class="prt-summary-pill"><span class="dot warning"></span>已暂停 <b>${paused}</b></span>` : ''}
       </div>

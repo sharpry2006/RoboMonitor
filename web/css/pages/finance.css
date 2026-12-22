@@ -95,7 +95,7 @@
 
 .fin-overview {
   display: grid;
-  grid-template-columns: minmax(0, 1.58fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
   gap: 12px;
   align-items: stretch;
   margin-bottom: 12px;
@@ -108,7 +108,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 16px 18px 14px;
+  padding: 14px 16px 12px;
   background: var(--surface-2);
   box-shadow: var(--shadow-card);
 }
@@ -285,6 +285,66 @@
   color: var(--danger);
 }
 
+.fin-hero-primary {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.fin-hero-value {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 2.7vw, 36px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.04;
+  color: var(--success);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fin-hero-primary.is-negative .fin-hero-value {
+  color: var(--danger);
+}
+
+.fin-hero-primary.is-zero .fin-hero-value {
+  color: var(--text);
+}
+
+.fin-hero-rate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex: none;
+  line-height: 1.15;
+}
+
+.fin-hero-rate b {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 680;
+  letter-spacing: -0.03em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.fin-hero-rate b small {
+  margin-left: 1px;
+  font-size: 0.6em;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.fin-hero-rate span {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
 .fin-swatch {
   display: inline-block;
   flex: none;
@@ -312,7 +372,7 @@
 /* Meter with 85% / 100% thresholds */
 
 .fin-meter-wrap {
-  margin-top: 15px;
+  margin-top: 12px;
 }
 
 .fin-meter-head {
@@ -438,7 +498,7 @@
   gap: 6px 12px;
   flex-wrap: wrap;
   margin-top: auto;
-  padding-top: 14px;
+  padding-top: 10px;
 }
 
 .fin-legend {
@@ -499,7 +559,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 12px 14px 11px;
+  padding: 11px 13px 10px;
   border-radius: var(--r-lg);
   border: 1px solid var(--stroke);
   background: var(--surface-2);
@@ -555,9 +615,9 @@
 }
 
 .fin-kpi-value {
-  margin-top: 7px;
+  margin-top: 6px;
   font-family: var(--font-display);
-  font-size: clamp(20px, 1.72vw, 26px);
+  font-size: clamp(19px, 1.55vw, 24px);
   font-weight: 670;
   letter-spacing: -0.035em;
   line-height: 1.1;

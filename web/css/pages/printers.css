@@ -295,10 +295,11 @@
 .prt-kpi::before {
   content: "";
   position: absolute;
-  inset: 0 0 auto 0;
-  height: 2px;
+  inset: 0 14px auto 14px;
+  height: 1.5px;
+  border-radius: 0 0 2px 2px;
   background: var(--tone, var(--accent));
-  opacity: 1;
+  opacity: 0.42;
   pointer-events: none;
 }
 

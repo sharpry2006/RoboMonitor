@@ -624,13 +624,24 @@ function focusStripHTML(model, matched) {
   </div>`;
 }
 
+function compactEmptyHTML({ iconName = 'info', title, text, action = '' }) {
+  return `<div class="ms-empty-compact">
+    <span class="ms-empty-compact-ico" aria-hidden="true">${icon(iconName, 16)}</span>
+    <div class="ms-empty-compact-main">
+      <div class="ms-empty-compact-title">${escapeHTML(title)}</div>
+      ${text ? `<div class="ms-empty-compact-text">${escapeHTML(text)}</div>` : ''}
+    </div>
+    ${action ? `<div class="ms-empty-compact-act">${action}</div>` : ''}
+  </div>`;
+}
+
 function resultsHTML(view) {
   const { model, matched } = view;
   if (!model.all.length) {
     return `<div class="card ms-empty">${emptyHTML({
       iconName: 'car',
       title: '还没有车辆记录',
-      text: '先到「车辆与 3D」新增车辆，并把机械、电控、算法、硬件四维进度推进到 100%，车辆会自动转为正式在编车辆并出现在这里。',
+      text: '先到「车辆与 3D」新增车辆，四维进度达 100% 后自动转为正式在编。',
       action: `<a class="btn primary" href="#/vehicles">${icon('car', 15)}前往车辆与 3D</a>`,
     })}</div>`;
   }
@@ -646,18 +657,18 @@ function resultsHTML(view) {
     if (listedCommissioned.length) {
       body = `<div class="ms-grid">${listedCommissioned.map((item) => commissionedCardHTML(item)).join('')}</div>`;
     } else if (!model.commissioned.length) {
-      body = `<div class="card ms-empty">${emptyHTML({
+      body = `<div class="card ms-empty">${compactEmptyHTML({
         iconName: 'shield',
         title: '还没有正式在编车辆',
-        text: '四维进度（机械 / 电控 / 算法 / 硬件）平均值达到 100% 的车辆会自动转为正式在编。也可以前往车辆页把某台车的四维进度调到 100% 来验证入编流程。',
-        action: `<a class="btn primary" href="#/vehicles">${icon('rocket', 15)}去车辆页推进进度</a>`,
+        text: '四维进度平均达到 100% 后自动入编。',
+        action: `<a class="btn primary sm" href="#/vehicles">${icon('rocket', 14)}去车辆页推进</a>`,
       })}</div>`;
     } else {
-      body = `<div class="card ms-empty">${emptyHTML({
+      body = `<div class="card ms-empty">${compactEmptyHTML({
         iconName: 'search',
         title: '没有符合条件的在编车辆',
-        text: '换个关键词或状态筛选再试试，也可以重置筛选查看全部在编车辆。',
-        action: `<button type="button" class="btn subtle" data-ms-action="reset-filters">${icon('rotate', 14)}重置筛选</button>`,
+        text: '调整筛选条件或重置查看全部。',
+        action: `<button type="button" class="btn subtle sm" data-ms-action="reset-filters">${icon('rotate', 13)}重置筛选</button>`,
       })}</div>`;
     }
     const countLabel = listedCommissioned.length === model.commissioned.length
@@ -679,17 +690,17 @@ function resultsHTML(view) {
     if (listedDeveloping.length) {
       body = `<div class="ms-dev-grid">${listedDeveloping.map((item) => devCardHTML(item)).join('')}</div>`;
     } else if (!model.developing.length) {
-      body = `<div class="card ms-dev-empty-card">${emptyHTML({
+      body = `<div class="card ms-dev-empty-card">${compactEmptyHTML({
         iconName: 'checkCircle',
         title: '没有研发中的车辆',
-        text: '当前所有车辆均已转为正式在编，或尚未录入研发车辆。',
+        text: '当前车辆已全部正式在编。',
       })}</div>`;
     } else if (msUI.status === '研发中') {
-      body = `<div class="card ms-empty">${emptyHTML({
+      body = `<div class="card ms-empty">${compactEmptyHTML({
         iconName: 'search',
         title: '没有符合条件的研发中车辆',
-        text: '换个关键词再试试，或重置筛选查看全部研发中车辆。',
-        action: `<button type="button" class="btn subtle" data-ms-action="reset-filters">${icon('rotate', 14)}重置筛选</button>`,
+        text: '换个关键词或重置筛选查看全部。',
+        action: `<button type="button" class="btn subtle sm" data-ms-action="reset-filters">${icon('rotate', 13)}重置筛选</button>`,
       })}</div>`;
     } else {
       body = `<div class="ms-inline-empty">${icon('search', 14)}<span>没有符合搜索条件的研发中车辆</span></div>`;

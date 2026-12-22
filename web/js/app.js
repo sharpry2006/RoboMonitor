@@ -12,46 +12,51 @@ import {
 import {
   bellBadge, disposeAllInOne, extraCommandItems, openAlertsPanel, openQuickActions, openReportModal,
 } from './allinone.js';
-import { openImportWizard } from './import-dialog.js';
-import { initAppearance, openAppearancePanel, loadAppearance, saveAppearance } from './appearance.js';
+import {
+  SKIN_PRESETS, initAppearance, openAppearancePanel, loadAppearance, saveAppearance,
+} from './appearance.js';
+import { skinBrandBadgeSVG, skinMascotSVG, skinNavIconSVG, updateSkinArt } from './skin-art.js';
 import { setUserContext, setViewSeason } from './store.js';
 import {
   fetchAuthStatus, fetchMePrefs, renderAuthScreen, openAccountPanel, openUserAdminModal, updateMyPrefs,
 } from './auth.js';
-import * as seasons from './pages/seasons.js';
-import * as display from './pages/display.js';
-import * as tasksLite from './pages/tasks-lite.js';
-import * as docs from './pages/docs.js';
-
-import * as dashboard from './pages/dashboard.js';
-import * as vehicles from './pages/vehicles.js';
-import * as maintenance from './pages/maintenance.js';
-import * as procurement from './pages/procurement.js';
-import * as progress from './pages/progress.js';
-import * as finance from './pages/finance.js';
-import * as members from './pages/members.js';
-import * as manufacturers from './pages/manufacturers.js';
-import * as sponsors from './pages/sponsors.js';
-import * as printers from './pages/printers.js';
-import * as settings from './pages/settings.js';
 
 const ROUTES = {
-  display: { label: '大屏展示', title: '对外展示大屏', icon: 'monitor', render: display.render },
-  tasks: { label: '任务协作', title: '任务协作', icon: 'checkCircle', render: tasksLite.render },
-  docs: { label: '文档归档', title: '文档与归档', icon: 'file', render: docs.render },
-  dashboard: { label: '总览', title: '队伍总览', icon: 'dashboard', render: dashboard.render },
-  vehicles: { label: '车辆与 3D', title: '车辆与 3D', icon: 'car', render: vehicles.render },
-  maintenance: { label: '车辆维护', title: '车辆维护 · 在编管理', icon: 'wrench', render: maintenance.render },
-  procurement: { label: '采购报价', title: '采购与报价中心', icon: 'receipt', render: procurement.render },
-  progress: { label: '进度跟踪', title: '进度跟踪', icon: 'kanban', render: progress.render },
-  finance: { label: '财务预算', title: '财务预算', icon: 'wallet', render: finance.render },
-  members: { label: '队员进度', title: '队员进度', icon: 'users', render: members.render },
-  manufacturers: { label: '加工商', title: '加工商汇总', icon: 'factory', render: manufacturers.render },
-  sponsors: { label: '赞助商', title: '赞助商汇总', icon: 'handshake', render: sponsors.render },
-  printers: { label: '打印机', title: '打印机与制造', icon: 'printer', render: printers.render },
-  seasons: { label: '赛季与归档', title: '赛季与归档', icon: 'layers', render: seasons.render },
-  settings: { label: '设置', title: '设置', icon: 'settings', render: settings.render },
+  display: { label: '大屏展示', title: '对外展示大屏', icon: 'monitor', load: () => import('./pages/display.js') },
+  tasks: { label: '任务协作', title: '任务协作', icon: 'checkCircle', load: () => import('./pages/tasks-lite.js') },
+  docs: { label: '文档归档', title: '文档与归档', icon: 'file', load: () => import('./pages/docs.js') },
+  dashboard: { label: '总览', title: '队伍总览', icon: 'dashboard', load: () => import('./pages/dashboard.js') },
+  vehicles: { label: '车辆与 3D', title: '车辆与 3D', icon: 'car', load: () => import('./pages/vehicles.js') },
+  maintenance: { label: '车辆维护', title: '车辆维护 · 在编管理', icon: 'wrench', load: () => import('./pages/maintenance.js') },
+  procurement: { label: '采购报价', title: '采购与报价中心', icon: 'receipt', load: () => import('./pages/procurement.js') },
+  progress: { label: '进度跟踪', title: '进度跟踪', icon: 'kanban', load: () => import('./pages/progress.js') },
+  finance: { label: '财务预算', title: '财务预算', icon: 'wallet', load: () => import('./pages/finance.js') },
+  members: { label: '队员进度', title: '队员进度', icon: 'users', load: () => import('./pages/members.js') },
+  manufacturers: { label: '加工商', title: '加工商汇总', icon: 'factory', load: () => import('./pages/manufacturers.js') },
+  sponsors: { label: '赞助商', title: '赞助商汇总', icon: 'handshake', load: () => import('./pages/sponsors.js') },
+  printers: { label: '打印机', title: '打印机与制造', icon: 'printer', load: () => import('./pages/printers.js') },
+  seasons: { label: '赛季与归档', title: '赛季与归档', icon: 'layers', load: () => import('./pages/seasons.js') },
+  settings: { label: '设置', title: '设置', icon: 'settings', load: () => import('./pages/settings.js') },
 };
+
+const pageModuleCache = new Map();
+let importDialogPromise = null;
+let moreMenuCleanup = null;
+let moreMenuTimer = 0;
+let appearanceSyncTimer = 0;
+let sessionThemeOverride = '';
+
+function loadRouteModule(name) {
+  if (pageModuleCache.has(name)) return pageModuleCache.get(name);
+  const route = ROUTES[name];
+  if (!route) return Promise.reject(new Error(`未知页面：${name}`));
+  const promise = route.load().catch((error) => {
+    pageModuleCache.delete(name);
+    throw error;
+  });
+  pageModuleCache.set(name, promise);
+  return promise;
+}
 
 const NAV_SECTIONS = [
   { label: '工作台', routes: ['display', 'tasks', 'docs'] },
@@ -68,6 +73,8 @@ let cleanupPage = null;
 let pageIntervals = [];
 let globalTimer = 0;
 let syncingUi = false;
+let renderSeq = 0;
+let pendingDataRender = false;
 
 function parseHash() {
   const hash = window.location.hash.replace(/^#\/?/, '');
@@ -76,8 +83,15 @@ function parseHash() {
   return { name: key, query: Object.fromEntries(new URLSearchParams(queryString)) };
 }
 
-function launchImportWizard(options = {}) {
+async function launchImportWizard(options = {}) {
   try {
+    if (!importDialogPromise) {
+      importDialogPromise = import('./import-dialog.js').catch((err) => {
+        importDialogPromise = null;
+        throw err;
+      });
+    }
+    const { openImportWizard } = await importDialogPromise;
     openImportWizard(options);
   } catch (error) {
     toast(error?.message || '导入向导加载失败，请刷新后重试', 'error');
@@ -101,13 +115,31 @@ function applyTheme(pref = state.localSettings?.theme || 'system') {
   const resolved = resolveTheme(pref);
   document.documentElement.dataset.theme = resolved;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = resolved === 'dark' ? '#1b1c1f' : '#f2f3f5';
+  if (meta) meta.content = resolved === 'dark' ? '#0c0e12' : '#f5f6f8';
   try { localStorage.setItem('rm-theme', resolved); } catch (_) {}
   const btn = document.getElementById('theme-btn');
   if (btn) {
     btn.innerHTML = icon(resolved === 'dark' ? 'sun' : 'moon', 17);
     btn.title = resolved === 'dark' ? '切换到浅色主题' : '切换到深色主题';
   }
+}
+
+function toSyncedAppearance(app) {
+  if (!app || typeof app !== 'object' || !app.background || typeof app.background !== 'object') return app;
+  const { image, ...background } = app.background;
+  return { ...app, background };
+}
+
+function scheduleAppearanceSync(app) {
+  if (!state.user) return;
+  const payload = toSyncedAppearance(app);
+  if (appearanceSyncTimer) window.clearTimeout(appearanceSyncTimer);
+  appearanceSyncTimer = window.setTimeout(() => {
+    appearanceSyncTimer = 0;
+    void updateMyPrefs({ appearance: payload })
+      .then((res) => { if (res?.prefs) state.userPrefs = res.prefs; })
+      .catch(() => {});
+  }, 350);
 }
 
 function navCount(route) {
@@ -128,7 +160,7 @@ function navCount(route) {
 function navHTML() {
   return NAV_SECTIONS.map((section) => `<div class="nav-section"><div class="nav-label">${escapeHTML(section.label)}</div>${section.routes.map((name) => {
     const route = ROUTES[name];
-    return `<a class="nav-item" href="#/${name}" data-route="${name}" title="${escapeHTML(route.label)}"><span class="nav-ico">${icon(route.icon, 18)}</span><span class="nav-text">${escapeHTML(route.label)}</span><span class="nav-count" data-count="${name}"></span></a>`;
+    return `<a class="nav-item" href="#/${name}" data-route="${name}" title="${escapeHTML(route.label)}"><span class="nav-ico" data-skin-nav-route="${escapeHTML(name)}">${skinNavIconSVG(name)}</span><span class="nav-text">${escapeHTML(route.label)}</span><span class="nav-count" data-count="${name}"></span></a>`;
   }).join('')}</div>`).join('');
 }
 
@@ -138,14 +170,14 @@ function shellHTML() {
       <div class="nav-scrim" id="nav-scrim"></div>
       <aside class="sidebar" aria-label="主导航">
         <a class="sidebar-brand" href="#/dashboard" aria-label="RM 战情台首页">
-          <img class="brand-mark" src="/assets/logo.svg" alt="" width="36" height="36">
+          <span class="brand-mark-wrap"><img class="brand-mark" src="/assets/logo.svg" alt="" width="36" height="36"><span class="brand-skin-badge" data-skin-brand-badge aria-hidden="true">${skinBrandBadgeSVG()}</span></span>
           <div class="brand-text"><div class="brand-title">RM 战情台</div><div class="brand-sub">PROGRESS HUB · 2027</div></div>
         </a>
         <nav class="nav-scroll">${navHTML()}
         </nav>
         <div class="sidebar-foot">
           <a class="sidebar-status" href="#/settings" id="sidebar-status" title="同步与数据源设置">
-            <span class="sidebar-status-mark" id="sidebar-status-mark">${icon('database', 16)}</span>
+            <span class="sidebar-status-mark" id="sidebar-status-mark" data-skin-mascot>${skinMascotSVG()}</span>
             <span class="sidebar-status-text">
               <span class="sidebar-status-title" id="sidebar-status-title">本地优先</span>
               <span class="sidebar-status-sub" id="sidebar-status-sub"><span class="dot success"></span>数据已就绪</span>
@@ -163,20 +195,12 @@ function shellHTML() {
           <button class="search-trigger" id="search-trigger" type="button" aria-label="打开全局搜索">
             ${icon('search', 15)}<span class="search-label">搜索车辆、零件、加工商、任务…</span><kbd>Ctrl K</kbd>
           </button>
-          <div class="quick-actions" aria-label="快捷启动">
-            <button class="quick-action" type="button" data-launch="solidworks" title="打开 SolidWorks">${icon('cube', 15)}<span class="qa-label">SW</span></button>
-            <button class="quick-action" type="button" data-launch="bambustudio" title="打开 Bambu Studio">${icon('printer', 15)}<span class="qa-label">Bambu</span></button>
-            <button class="quick-action" type="button" data-launch="forum" title="打开 RoboMaster 论坛">${icon('globe', 15)}<span class="qa-label">论坛</span></button>
-          </div>
-          <button class="icon-btn topbar-icon" type="button" id="aa-import-btn" title="导入表格 / 文档（CSV / XLSX / DOCX / Markdown / JSON）" aria-label="导入表格或文档">${icon('upload', 17)}</button>
           <button class="icon-btn topbar-icon" type="button" id="aa-quick-btn" title="快捷操作与一站式入口" aria-label="快捷操作">${icon('plus', 17)}</button>
           <button class="icon-btn topbar-icon aa-bell" type="button" id="aa-alerts-btn" title="提醒中心" aria-label="提醒中心">${icon('bell', 17)}<span class="aa-bell-badge" id="aa-bell-badge" hidden></span></button>
           <button class="sync-pill" type="button" id="sync-pill" title="同步状态">${icon('cloud', 15)}<span class="sync-text">本地模式</span></button>
           <span class="topbar-divider"></span>
-          <button class="icon-btn topbar-icon" type="button" id="aa-users-btn" title="用户与权限" aria-label="用户与权限" ${state.user?.role === 'admin' ? '' : 'hidden'}>${icon('shield', 17)}</button>
-          <button class="icon-btn topbar-icon" type="button" id="aa-user-btn" title="${escapeHTML(state.user?.displayName || '账户')}" aria-label="账户与权限" ${state.user ? '' : 'hidden'}>${icon('users', 17)}</button>
           <button class="icon-btn topbar-icon" type="button" id="theme-btn" title="切换主题">${icon('sun', 17)}</button>
-          <button class="icon-btn topbar-icon" type="button" id="refresh-btn" title="刷新数据">${icon('refresh', 17)}</button>
+          <button class="icon-btn topbar-icon" type="button" id="topbar-more-btn" title="工具与账户" aria-label="更多工具与账户" aria-haspopup="menu" aria-expanded="false">${icon('more', 18)}</button>
         </header>
         <main class="content" id="content"><div class="view" id="view"></div></main>
       </div>
@@ -285,16 +309,13 @@ function updateSyncChrome() {
 
   const statusTitle = document.getElementById('sidebar-status-title');
   const statusSub = document.getElementById('sidebar-status-sub');
-  const statusMark = document.getElementById('sidebar-status-mark');
   if (statusTitle && statusSub) {
     if (configured) {
       statusTitle.textContent = sync.lastError ? '同步需要关注' : '多端同步';
       statusSub.innerHTML = `<span class="dot ${sync.lastError ? 'danger' : 'success'}"></span>${escapeHTML(sync.lastError ? '查看同步设置' : `${sync.pending || 0} 条待推送`)}`;
-      if (statusMark) statusMark.innerHTML = icon('cloudCheck', 16);
     } else {
       statusTitle.textContent = '本地优先';
       statusSub.innerHTML = `<span class="dot success"></span>数据已就绪 · v${escapeHTML(state.version || '1.0.0')}`;
-      if (statusMark) statusMark.innerHTML = icon('database', 16);
     }
   }
 }
@@ -329,7 +350,21 @@ async function runPageCleanup() {
   }
 }
 
+function isEditingInView() {
+  const active = document.activeElement;
+  const view = document.getElementById('view');
+  if (!active || !view || !view.contains(active)) return false;
+  if (active.matches?.('textarea, select, [contenteditable="true"], [contenteditable=""]')) return true;
+  if (active.matches?.('input')) {
+    const type = String(active.getAttribute('type') || 'text').toLowerCase();
+    return !['button', 'submit', 'reset', 'checkbox', 'radio'].includes(type);
+  }
+  return false;
+}
+
 async function renderRoute(opts = {}) {
+  const seq = ++renderSeq;
+  closeTopbarMoreMenu();
   const route = parseHash();
   const routeChanged = !currentRoute || currentRoute.name !== route.name
     || JSON.stringify(currentRoute.query) !== JSON.stringify(route.query);
@@ -338,33 +373,105 @@ async function renderRoute(opts = {}) {
   const view = document.getElementById('view');
   if (!content || !view) return;
   const scrollTop = opts.preserveScroll ? content.scrollTop : 0;
-  await runPageCleanup();
-  updateChrome();
-  view.innerHTML = '';
-  if (state.viewingArchive) {
+  const atomicSwap = Boolean(opts.preserveScroll && !routeChanged && view.childNodes.length);
+
+  const buildArchiveBanner = () => {
+    if (!state.viewingArchive) return null;
     const banner = document.createElement('div');
     banner.className = 'archive-banner';
     banner.innerHTML = `${icon('layers', 15)}<span>正在查看归档赛季「${escapeHTML(state.viewSeasonName || '历史赛季')}」· 只读视图</span><button class="btn subtle sm" type="button" data-archive-back>回到当前赛季</button>`;
     banner.querySelector('[data-archive-back]')?.addEventListener('click', () => {
       if (setViewSeason(state.activeSeasonId)) toast('已回到当前赛季', 'info');
     });
-    view.append(banner);
+    return banner;
+  };
+
+  if (atomicSwap) {
+    // 无闪烁后台原子刷新：旧 DOM 保持可见，离屏构建完再一次性替换并保持滚动位置
+    const nextNodes = [];
+    const banner = buildArchiveBanner();
+    if (banner) nextNodes.push(banner);
+    const nextPage = document.createElement('div');
+    nextPage.className = 'page no-enter';
+    nextNodes.push(nextPage);
+    const ctx = makeContext(route);
+    let maybeCleanup = null;
+    try {
+      const mod = await loadRouteModule(route.name);
+      if (seq !== renderSeq) return;
+      maybeCleanup = await mod.render(nextPage, ctx);
+      if (seq !== renderSeq) {
+        if (typeof maybeCleanup === 'function') {
+          try { await maybeCleanup(); } catch (_) {}
+        }
+        return;
+      }
+      await runPageCleanup();
+      if (seq !== renderSeq) {
+        if (typeof maybeCleanup === 'function') {
+          try { await maybeCleanup(); } catch (_) {}
+        }
+        return;
+      }
+      updateChrome();
+      const prevBehavior = content.style.scrollBehavior;
+      content.style.scrollBehavior = 'auto';
+      view.replaceChildren(...nextNodes);
+      content.scrollTop = scrollTop;
+      content.style.scrollBehavior = prevBehavior;
+      cleanupPage = typeof maybeCleanup === 'function' ? maybeCleanup : null;
+    } catch (error) {
+      if (typeof maybeCleanup === 'function') {
+        try { await maybeCleanup(); } catch (cleanupError) { console.error('页面清理失败', cleanupError); }
+      }
+      if (seq !== renderSeq) return;
+      console.error(`刷新 ${route.name} 失败`, error);
+      toast('页面刷新失败，已保留当前内容', 'warning', { key: 'render-refresh-error' });
+    }
+    return;
   }
+
+  await runPageCleanup();
+  if (seq !== renderSeq) return;
+  updateChrome();
+  const nodes = [];
+  const banner = buildArchiveBanner();
+  if (banner) nodes.push(banner);
   const page = document.createElement('div');
   page.className = routeChanged ? 'page' : 'page no-enter';
-  view.append(page);
+  nodes.push(page);
+  view.replaceChildren(...nodes);
   const ctx = makeContext(route);
+  const loadingTimer = pageModuleCache.has(route.name)
+    ? 0
+    : window.setTimeout(() => {
+      if (seq === renderSeq && !page.childNodes.length) {
+        page.innerHTML = `<div class="page-loading" role="status" aria-live="polite"><span class="page-loading-dot"></span>正在加载「${escapeHTML(ROUTES[route.name].label)}」…</div>`;
+      }
+    }, 90);
   try {
-    const maybeCleanup = await ROUTES[route.name].render(page, ctx);
+    const mod = await loadRouteModule(route.name);
+    if (loadingTimer) window.clearTimeout(loadingTimer);
+    if (seq !== renderSeq) return;
+    page.innerHTML = '';
+    const maybeCleanup = await mod.render(page, ctx);
+    if (seq !== renderSeq) {
+      if (typeof maybeCleanup === 'function') {
+        try { await maybeCleanup(); } catch (_) {}
+      }
+      return;
+    }
     cleanupPage = typeof maybeCleanup === 'function' ? maybeCleanup : null;
   } catch (error) {
+    if (loadingTimer) window.clearTimeout(loadingTimer);
+    if (seq !== renderSeq) return;
     console.error(`渲染 ${route.name} 失败`, error);
     page.innerHTML = `<div class="error-banner">${icon('alert', 20)}<div><h3>页面加载失败</h3><p>${escapeHTML(error?.message || error)}</p><button class="btn subtle mt-10" type="button" data-retry>重新加载</button></div></div>`;
     page.querySelector('[data-retry]')?.addEventListener('click', () => renderRoute());
   }
+  if (seq !== renderSeq) return;
   if (routeChanged) document.documentElement.scrollTop = 0;
-  if (opts.preserveScroll) content.scrollTop = scrollTop;
-  else content.scrollTop = 0;
+  content.scrollTop = opts.preserveScroll ? scrollTop : 0;
   closeMobileNav();
 }
 
@@ -376,14 +483,44 @@ function openMobileNav() {
   document.getElementById('shell')?.classList.add('nav-open');
 }
 
+async function applyThemeSuggest(pref) {
+  if (pref !== 'dark' && pref !== 'light') return;
+  applyTheme(pref);
+  if (state.auth?.authEnabled && state.user?.role !== 'admin') {
+    sessionThemeOverride = pref;
+    return;
+  }
+  try {
+    const res = await api.put('/api/local-settings', { theme: pref });
+    const saved = res?.settings || res?.localSettings || null;
+    state.localSettings = saved ? { ...state.localSettings, ...saved } : { ...state.localSettings, theme: pref };
+    sessionThemeOverride = '';
+  } catch (_) {
+    sessionThemeOverride = pref;
+  }
+}
+
+function switchSkinQuick(skinId) {
+  const preset = SKIN_PRESETS.find((s) => s.id === skinId);
+  if (!preset) return;
+  if (appearanceSyncTimer) {
+    window.clearTimeout(appearanceSyncTimer);
+    appearanceSyncTimer = 0;
+  }
+  const next = saveAppearance({ skin: skinId });
+  if (preset.theme) applyThemeSuggest(preset.theme);
+  if (state.user) {
+    void updateMyPrefs({ appearance: toSyncedAppearance(next) })
+      .then((res) => { if (res?.prefs) state.userPrefs = res.prefs; })
+      .catch(() => {});
+  }
+  toast(`已切换至「${preset.name}」风格`, 'success', { key: 'skin-switch' });
+}
+
 function openAppearanceSynced() {
   openAppearancePanel({
-    onChange: (next) => {
-      if (!state.user) return;
-      void updateMyPrefs({ appearance: next })
-        .then((res) => { if (res?.prefs) state.userPrefs = res.prefs; })
-        .catch(() => {});
-    },
+    onThemeSuggest: (theme) => applyThemeSuggest(theme),
+    onChange: (next) => scheduleAppearanceSync(next),
   });
 }
 
@@ -399,7 +536,7 @@ function openUsersAdmin() {
     handlers: {
       getCurrentPrefs: () => ({
         dashboardLayout: state.localSettings?.dashboardLayout,
-        appearance: loadAppearance(),
+        appearance: toSyncedAppearance(loadAppearance()),
         nav: state.userPrefs?.nav || null,
       }),
       onChanged: async () => {
@@ -407,12 +544,168 @@ function openUsersAdmin() {
           const res = await fetchMePrefs();
           if (res?.prefs) {
             state.userPrefs = res.prefs;
-            if (res.prefs.appearance) saveAppearance(res.prefs.appearance);
+            if (res.prefs.appearance) saveAppearance(toSyncedAppearance(res.prefs.appearance));
           }
         } catch (_) {}
       },
     },
   });
+}
+
+function closeTopbarMoreMenu() {
+  if (moreMenuTimer) {
+    window.clearTimeout(moreMenuTimer);
+    moreMenuTimer = 0;
+  }
+  if (typeof moreMenuCleanup === 'function') {
+    try { moreMenuCleanup(); } catch (_) {}
+    moreMenuCleanup = null;
+  }
+  document.querySelectorAll('.topbar-more-pop').forEach((el) => el.remove());
+  const btn = document.getElementById('topbar-more-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function openTopbarMoreMenu() {
+  if (document.querySelector('.topbar-more-pop')) {
+    closeTopbarMoreMenu();
+    return;
+  }
+  const anchor = document.getElementById('topbar-more-btn');
+  if (!anchor) return;
+  const pop = document.createElement('div');
+  pop.className = 'topbar-more-pop';
+  pop.setAttribute('role', 'menu');
+  pop.setAttribute('aria-label', '工具与账户');
+  const rect = anchor.getBoundingClientRect();
+  pop.style.top = `${Math.round(rect.bottom + 6)}px`;
+  pop.style.right = `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`;
+  const user = state.auth?.user || state.user;
+  const isAdmin = user?.role === 'admin';
+  const curSkin = loadAppearance().skin || 'standard';
+  const skinBtns = SKIN_PRESETS.map((s) => `<button type="button" class="topbar-more-item${curSkin === s.id ? ' active' : ''}" role="menuitemradio" aria-checked="${curSkin === s.id}" data-more-skin="${escapeHTML(s.id)}">${icon(curSkin === s.id ? 'checkCircle' : 'sparkles', 14)}<span>${escapeHTML(s.name)}</span></button>`).join('');
+  pop.innerHTML = `
+    <div class="topbar-more-group">
+      <div class="topbar-more-label">艺术风格</div>
+      ${skinBtns}
+    </div>
+    <div class="topbar-more-sep"></div>
+    <div class="topbar-more-group">
+      <div class="topbar-more-label">快捷启动</div>
+      <button type="button" class="topbar-more-item" role="menuitem" data-launch="solidworks">${icon('cube', 15)}<span>SolidWorks</span></button>
+      <button type="button" class="topbar-more-item" role="menuitem" data-launch="bambustudio">${icon('printer', 15)}<span>Bambu Studio</span></button>
+      <button type="button" class="topbar-more-item" role="menuitem" data-launch="forum">${icon('globe', 15)}<span>RoboMaster 论坛</span></button>
+    </div>
+    <div class="topbar-more-sep"></div>
+    <div class="topbar-more-group">
+      <div class="topbar-more-label">工具</div>
+      <button type="button" class="topbar-more-item" role="menuitem" data-more-action="import">${icon('upload', 15)}<span>导入表格 / 文档</span></button>
+      <button type="button" class="topbar-more-item" role="menuitem" data-more-action="refresh">${icon('refresh', 15)}<span>刷新数据</span></button>
+      <button type="button" class="topbar-more-item" role="menuitem" data-more-action="appearance">${icon('sparkles', 15)}<span>外观与个性化</span></button>
+    </div>
+    ${state.auth?.needsSetup ? `
+      <div class="topbar-more-sep"></div>
+      <div class="topbar-more-group">
+        <div class="topbar-more-label">安全</div>
+        <button type="button" class="topbar-more-item" role="menuitem" data-more-action="enable-auth">${icon('shield', 15)}<span>启用登录保护</span></button>
+      </div>` : ''}
+    ${user ? `
+      <div class="topbar-more-sep"></div>
+      <div class="topbar-more-group">
+        <div class="topbar-more-label">账户</div>
+        ${isAdmin ? `<button type="button" class="topbar-more-item" role="menuitem" data-more-action="users">${icon('shield', 15)}<span>用户与权限</span></button>` : ''}
+        <button type="button" class="topbar-more-item" role="menuitem" data-more-action="account">${icon('users', 15)}<span>${escapeHTML(user.displayName || '个人账户')}</span></button>
+      </div>` : ''}`;
+  document.body.append(pop);
+  anchor.setAttribute('aria-expanded', 'true');
+  updateLaunchChrome();
+
+  pop.querySelectorAll('[data-more-skin]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.moreSkin;
+      closeTopbarMoreMenu();
+      switchSkinQuick(id);
+    });
+  });
+  pop.querySelectorAll('[data-launch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      closeTopbarMoreMenu();
+      launchShortcut(btn.dataset.launch);
+    });
+  });
+  pop.querySelectorAll('[data-more-action]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const action = btn.dataset.moreAction;
+      closeTopbarMoreMenu();
+      if (action === 'import') launchImportWizard({});
+      else if (action === 'appearance') openAppearanceSynced();
+      else if (action === 'enable-auth') {
+        const app = document.getElementById('app');
+        if (!app) return;
+        if (globalTimer) { window.clearInterval(globalTimer); globalTimer = 0; }
+        shellReady = false;
+        void runPageCleanup();
+        renderAuthScreen(app, {
+          status: state.auth,
+          onAuthenticated: () => window.location.reload(),
+          onCancel: () => window.location.reload(),
+        });
+      }
+      else if (action === 'users') openUsersAdmin();
+      else if (action === 'account') {
+        const current = state.auth?.user || state.user;
+        if (!current) {
+          toast('当前未启用登录（本地模式）', 'info');
+          return;
+        }
+        openAccountPanel({
+          user: current,
+          roleLabels: state.auth?.roleLabels,
+          groups: state.auth?.groups,
+          handlers: {
+            onOpenAppearance: openAppearanceSynced,
+            onRefresh: async () => {
+              await refreshData('manual');
+              toast('数据已刷新', 'success');
+            },
+            onLogout: () => window.location.reload(),
+            onChangePassword: () => toast('密码已更新', 'success'),
+          },
+        });
+      } else if (action === 'refresh') {
+        try {
+          await refreshData('manual');
+          toast('数据已刷新', 'success');
+        } catch (error) {
+          toast(error?.message || '刷新失败', 'error');
+        }
+      }
+    });
+  });
+
+  const onDocClick = (event) => {
+    if (!(event.target instanceof Node)) return;
+    if (pop.contains(event.target) || anchor.contains(event.target)) return;
+    closeTopbarMoreMenu();
+  };
+  const onKeyDown = (event) => {
+    if (event.key === 'Escape') {
+      closeTopbarMoreMenu();
+      try { anchor.focus({ preventScroll: true }); } catch (_) {}
+    }
+  };
+  const onResize = () => closeTopbarMoreMenu();
+  moreMenuTimer = window.setTimeout(() => {
+    moreMenuTimer = 0;
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
+  }, 0);
+  moreMenuCleanup = () => {
+    document.removeEventListener('mousedown', onDocClick);
+    document.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('resize', onResize);
+  };
 }
 
 function bindShell() {
@@ -430,24 +723,19 @@ function bindShell() {
     const current = document.documentElement.dataset.theme;
     const next = current === 'dark' ? 'light' : 'dark';
     applyTheme(next);
+    if (state.auth?.authEnabled && state.user?.role !== 'admin') {
+      sessionThemeOverride = next;
+      return;
+    }
     try {
       const res = await api.put('/api/local-settings', { theme: next });
       const saved = res?.settings || res?.localSettings || null;
       if (saved) state.localSettings = { ...state.localSettings, ...saved };
       else state.localSettings = { ...state.localSettings, theme: next };
+      sessionThemeOverride = '';
     } catch (error) {
+      sessionThemeOverride = next;
       toast(error?.message || '主题设置保存失败', 'error');
-    }
-  });
-  document.getElementById('refresh-btn')?.addEventListener('click', async (event) => {
-    const btn = event.currentTarget;
-    btn.classList.add('is-loading');
-    try {
-      await refreshData('manual');
-    } catch (error) {
-      toast(error?.message || '刷新失败', 'error');
-    } finally {
-      btn.classList.remove('is-loading');
     }
   });
   document.getElementById('sync-pill')?.addEventListener('click', async () => {
@@ -470,10 +758,7 @@ function bindShell() {
       updateSyncChrome();
     }
   });
-  document.querySelectorAll('[data-launch]').forEach((btn) => {
-    btn.addEventListener('click', () => launchShortcut(btn.dataset.launch));
-  });
-  document.getElementById('aa-import-btn')?.addEventListener('click', () => launchImportWizard({}));
+  document.getElementById('topbar-more-btn')?.addEventListener('click', openTopbarMoreMenu);
   document.getElementById('aa-quick-btn')?.addEventListener('click', () => openQuickActions({
     state,
     navigate,
@@ -507,28 +792,6 @@ function bindShell() {
     });
   });
   document.getElementById('topbar-context')?.addEventListener('click', () => navigate('seasons'));
-  document.getElementById('aa-users-btn')?.addEventListener('click', openUsersAdmin);
-  document.getElementById('aa-user-btn')?.addEventListener('click', () => {
-    const user = state.auth?.user || state.user;
-    if (!user) {
-      toast('当前未启用登录（本地模式）', 'info');
-      return;
-    }
-    openAccountPanel({
-      user,
-      roleLabels: state.auth?.roleLabels,
-      groups: state.auth?.groups,
-      handlers: {
-        onOpenAppearance: openAppearanceSynced,
-        onRefresh: async () => {
-          await refreshData('manual');
-          toast('数据已刷新', 'success');
-        },
-        onLogout: () => window.location.reload(),
-        onChangePassword: () => toast('密码已更新', 'success'),
-      },
-    });
-  });
 }
 
 const CMDK_RECENT_KEY = 'rm.cmdk.recent.v1';
@@ -624,6 +887,18 @@ function commandItems() {
       group: '快捷操作', title: `切换看板视角：${vname}`, sub: '打开总览并切换到对应预设视角',
       aliases: '视角 看板 dashboard preset',
       icon: 'dashboard', action: () => navigate('dashboard', { view: vid }),
+    });
+  }
+  for (const skin of SKIN_PRESETS) {
+    items.push({
+      id: `act:skin:${skin.id}`,
+      isAction: true,
+      group: '快捷操作',
+      title: `切换艺术风格：${skin.name}`,
+      sub: skin.desc,
+      aliases: `皮肤 风格 主题 skin theme ${skin.id} 赛博 手绘 厚涂`,
+      icon: 'sparkles',
+      action: () => switchSkinQuick(skin.id),
     });
   }
   items.push(
@@ -823,7 +1098,7 @@ async function boot() {
     state.auth = authStatus;
     const initialRoute = parseHash();
     const publicDisplay = initialRoute.name === 'display';
-    if (!publicDisplay && (authStatus.needsSetup || (authStatus.authEnabled && !authStatus.user))) {
+    if (!publicDisplay && authStatus.authEnabled && !authStatus.user) {
       const app = document.getElementById('app');
       app.innerHTML = '';
       renderAuthScreen(app, {
@@ -833,7 +1108,7 @@ async function boot() {
       return;
     }
     const currentUser = authStatus.user || null;
-    if (publicDisplay && !currentUser) {
+    if (publicDisplay && authStatus.authEnabled && !currentUser) {
       setUserContext({ user: null, prefs: {} });
       state.loaded = true;
       document.getElementById('app').innerHTML = shellHTML();
@@ -857,7 +1132,7 @@ async function boot() {
     }
     setUserContext({ user: currentUser, prefs });
     if (prefs.appearance && typeof prefs.appearance === 'object') {
-      try { saveAppearance(prefs.appearance); } catch (_) {}
+      try { saveAppearance(toSyncedAppearance(prefs.appearance)); } catch (_) {}
     }
     await loadBootstrap();
     applyTheme();
@@ -867,18 +1142,41 @@ async function boot() {
     await renderRoute();
     window.addEventListener('hashchange', () => renderRoute());
     window.addEventListener('rm:data', () => {
-      applyTheme();
+      applyTheme(sessionThemeOverride || state.localSettings?.theme || 'system');
       updateChrome();
       /* 大屏 / 任务 / 文档由浏览器 Markdown Vault 独立管理数据并监听 Vault 变更，
          后台数据刷新（打印机 MQTT 进度、定时拉取等）不应重建页面，避免文档被重置到最近编辑的文档 */
       const name = parseHash().name;
       if (name === 'docs' || name === 'tasks' || name === 'display') return;
+      /* 若用户正在页面内输入框编辑，暂缓重建并在失焦后补刷，避免丢焦点或光标跳动 */
+      if (isEditingInView()) {
+        pendingDataRender = true;
+        return;
+      }
+      pendingDataRender = false;
       renderRoute({ preserveScroll: true });
     });
+    document.addEventListener('focusout', () => {
+      if (!pendingDataRender) return;
+      window.setTimeout(() => {
+        if (!pendingDataRender || isEditingInView()) return;
+        const name = parseHash().name;
+        if (name === 'docs' || name === 'tasks' || name === 'display') {
+          pendingDataRender = false;
+          return;
+        }
+        pendingDataRender = false;
+        renderRoute({ preserveScroll: true });
+      }, 160);
+    });
+    window.addEventListener('rm:skin', (ev) => {
+      updateSkinArt(ev.detail?.skin);
+    });
     window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
-      if ((state.localSettings.theme || 'system') === 'system') applyTheme('system');
+      if ((sessionThemeOverride || state.localSettings.theme || 'system') === 'system') applyTheme('system');
     });
     document.addEventListener('keydown', (event) => {
+      if (!shellReady) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         openCommandPalette();
@@ -887,6 +1185,7 @@ async function boot() {
     globalTimer = window.setInterval(async () => {
       if (document.visibilityState !== 'visible') return;
       if (document.querySelector('.modal-backdrop, .cmd-backdrop')) return;
+      if (isEditingInView()) return;
       try { await refreshData('auto'); } catch (_) {}
     }, 30000);
   } catch (error) {

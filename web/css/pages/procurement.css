@@ -280,8 +280,8 @@
 }
 
 .proc-supplier.is-favorite {
-  border-color: var(--warning);
-  box-shadow: inset 3px 0 0 var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 28%, var(--stroke));
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--warning) 75%, transparent), var(--shadow-card);
 }
 
 .proc-supplier-head {

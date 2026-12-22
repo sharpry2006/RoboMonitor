@@ -68,7 +68,7 @@ server 模式特殊令牌（独立配置时**不**接受同步令牌）：
 | `GET /api/auth/me` | 已登录 | `{ok, user}` |
 | `POST /api/auth/password` | 已登录 | `{currentPassword,newPassword}`（新密码 6–128 位）；注销其它会话、保留当前会话 |
 | `GET /api/me/prefs` | 已登录 | `{ok, prefs, own}`：解析顺序 内置默认 → 角色模板 → 组模板（仅 `lead` 且匹配其 `group`）→ 用户自身 prefs（深合并；数组/原始值后者覆盖） |
-| `PUT /api/me/prefs` | 已登录 | 任意对象，仅保留 `appearance` `dashboardLayout` `nav` `homeRoute` `defaults` `filters` `views` 等允许键，未知键忽略；`dashboardLayout` 须为 `null` 或含 `version:1` 的对象；深合并保存；整体 JSON ≤ 4 MB（超出 400） |
+| `PUT /api/me/prefs` | 已登录 | 任意对象，仅保留 `appearance`（前端会过滤 `background.image`，仅同步 `{skin, accent, density, background:{preset, blur, dim}}`）`dashboardLayout` `nav` `homeRoute` `defaults` `filters` `views` 等允许键，未知键忽略；`dashboardLayout` 须为 `null` 或含 `version:1` 的对象；深合并保存；整体 JSON ≤ 4 MB（超出 400） |
 | `GET /api/auth/role-presets` | 已登录 | `{ok, presets:{byRole, byGroup}}` |
 | `PUT /api/auth/role-presets` | admin | `{byRole?, byGroup?}` 深合并保存到 SQLite `meta` 的 `auth_role_presets` |
 | `GET /api/auth/users` | admin | `{ok, users}`（脱敏，无 hash/salt） |
@@ -349,7 +349,7 @@ OneBot 11 `message` 事件上报。群聊仅当 @ 机器人自身（`self_id`）
 - `/manifest.webmanifest` → `web/manifest.webmanifest`
 - `/css/*`、`/js/*`、`/assets/*` → `web/` 下对应文件
 
-规则：只接受 `GET`/`HEAD`（其余 405）；严格防止目录穿越（`..`、反斜杠、编码斜杠、目录请求一律 404）；`index.html`、JS、CSS、manifest 使用 `Cache-Control: no-cache`，图片/字体可缓存（`public, max-age=86400`）；文本类文件（HTML/CSS/JS/JSON/SVG 等）>1KB 且 `Accept-Encoding` 含 `gzip` 时 gzip 压缩（`Content-Encoding: gzip`、`Vary: Accept-Encoding`）；所有静态响应带 `X-Content-Type-Options: nosniff`。`/api/*` 永远返回 JSON。
+规则：只接受 `GET`/`HEAD`（其余 405）；严格防止目录穿越（`..`、反斜杠、编码斜杠、目录请求一律 404）；`index.html`、JS、CSS、manifest 使用 `Cache-Control: no-cache`，图片/字体可缓存（`public, max-age=86400`）；服务端内存缓存静态文件（128 项、按 `mtimeMs/size` 失效）并生成弱 `ETag`（命中 `If-None-Match` 返回 `304`，可压缩资源同时带 `Vary: Accept-Encoding`）；文本类文件（HTML/CSS/JS/JSON/SVG 等）>1KB 且 `Accept-Encoding` 含 `gzip` 时 gzip 压缩（`Content-Encoding: gzip`、`Vary: Accept-Encoding`）；所有静态响应带 `X-Content-Type-Options: nosniff`。`/api/*` 永远返回 JSON。
 
 ## 8. 数据与计算口径入口
 

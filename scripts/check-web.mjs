@@ -41,7 +41,7 @@ for (const file of jsFiles) {
     continue;
   }
   const text = readFileSync(file, 'utf8');
-  const re = /(?:from\s+|import\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
+  const re = /(?:from\s+|import\s*\(\s*|import\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
   let match;
   while ((match = re.exec(text))) {
     importCount += 1;

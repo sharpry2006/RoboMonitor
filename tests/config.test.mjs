@@ -43,7 +43,7 @@ test('本地设置默认值与契约 §4.5 完全一致', () => {
     solidworksPath: '',
     bambuStudioPath: '',
     forumUrl: 'https://bbs.robomaster.com',
-    bambuDataDir: 'D:\\Fishdsh\\bambu-auto-notify\\bambu-auto-notify\\data',
+    bambuDataDir: '',
     bambuAutoImport: true,
     bambuMqttEnabled: true,
     dashboardLayout: null,

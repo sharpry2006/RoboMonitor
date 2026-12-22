@@ -291,9 +291,6 @@ function activeCardHTML(ctx, model) {
     denyTitle: '仅管理员或组负责人可编辑归档说明',
   });
   const viewBtn = `<button type="button" class="btn sm accent-soft" data-season-action="view-active">${icon('arrowUpRight', 13)}查看赛季数据</button>`;
-  const createBtn = admin
-    ? `<button type="button" class="btn sm primary" data-season-action="create">${icon('plus', 13)}新建赛季</button>`
-    : '';
   const note = cleanNote(active.archiveNote);
   const viewedNote = model.viewingArchive
     ? `<span class="badge neutral">${icon('eye', 11)}正在回看：${escapeHTML(model.viewed.name)}</span>`
@@ -314,7 +311,7 @@ function activeCardHTML(ctx, model) {
           </div>
         </div>
       </div>
-      <div class="season-hero-actions">${editBtn}${viewBtn}${createBtn}</div>
+      <div class="season-hero-actions">${editBtn}${viewBtn}</div>
     </header>
     <div class="season-kpi-grid" aria-label="当前赛季统计">${kpis}</div>
     ${note ? noteBlockHTML(note) : ''}
@@ -444,7 +441,7 @@ function rulesHTML(model) {
     {
       iconName: 'database',
       title: '归档内容随数据同步',
-      text: '归档说明与统计快照保存在 settings/team 记录的 seasons 字段中，随同步与备份一并保留。',
+      text: '归档说明与统计快照会随战队数据一并同步和备份，无需额外操作。',
     },
     {
       iconName: 'rocket',
@@ -587,7 +584,7 @@ export async function render(root, ctx) {
 
     openModal({
       title: '编辑归档说明',
-      subtitle: `${season.name} · ${isActive ? '当前赛季' : '已归档赛季'} · 归档内容随 settings/team 同步与备份`,
+      subtitle: `${season.name} · ${isActive ? '当前赛季' : '已归档赛季'} · 归档内容随战队数据同步与备份`,
       iconName: 'edit',
       className: 'season-modal',
       body: `<form id="season-archive-form" novalidate>

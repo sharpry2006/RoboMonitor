@@ -243,11 +243,15 @@ function memKpisHTML(ctx) {
   const highRate = inTeam.length ? round((highLoad.length / inTeam.length) * 100) : 0;
   const pctOf = (value) => (total ? Math.round((value / total) * 100) : 0);
 
-  const avatars = inTeam.slice(0, 6).map((member) => avatarHTML(member.name, { size: 'sm', title: member.name })).join('');
-  const more = inTeam.length > 6 ? `<span class="avatar sm avatar-more" title="还有 ${inTeam.length - 6} 位在队队员">+${inTeam.length - 6}</span>` : '';
-  const avatarFoot = inTeam.length
-    ? `<span class="avatar-overlap mem-kpi-avatars">${avatars}${more}</span><span class="mem-kpi-foot-text">在队率 ${inTeamRate}%</span>`
-    : '<span class="mem-kpi-foot-text">还没有在队队员</span>';
+  const statusTotal = members.length || 0;
+  const pctStatus = (value) => (statusTotal ? Math.round((value / statusTotal) * 100) : 0);
+  const rosterBar = statusTotal
+    ? `<div class="mem-kpi-dist" role="img" aria-label="在队 ${inTeam.length} 人，休假 ${away} 人，离队 ${left} 人">
+        ${inTeam.length > 0 ? `<i class="seg-active" style="width:${pctStatus(inTeam.length)}%"></i>` : ''}
+        ${away > 0 ? `<i class="seg-review" style="width:${pctStatus(away)}%"></i>` : ''}
+        ${left > 0 ? `<i class="seg-left" style="width:${pctStatus(left)}%"></i>` : ''}
+      </div><span class="mem-kpi-foot-text">在队率 ${inTeamRate}%</span>`
+    : '<span class="mem-kpi-foot-text">还没有队员</span>';
 
   const highSub = highLoad.length
     ? `占在队 ${highRate}% · 建议关注任务调度`
@@ -258,10 +262,10 @@ function memKpisHTML(ctx) {
 
   return `<section class="mem-kpis" aria-label="队员关键指标">
     <div class="mem-kpi card is-accent">
-      <div class="mem-kpi-head"><span class="mem-kpi-ico">${icon('users', 15)}</span><span class="mem-kpi-label">在队人数</span><span class="mem-kpi-kicker">ROSTER</span></div>
+      <div class="mem-kpi-head"><span class="mem-kpi-ico">${icon('users', 14)}</span><span class="mem-kpi-label">在队人数</span></div>
       <div class="mem-kpi-value">${inTeam.length}<small>人</small></div>
       <div class="mem-kpi-sub" title="全队 ${members.length} 人 · 休假 ${away} · 离队 ${left}">全队 ${members.length} 人 · 休假 ${away} · 离队 ${left}</div>
-      <div class="mem-kpi-foot">${avatarFoot}</div>
+      <div class="mem-kpi-foot">${rosterBar}</div>
     </div>
     <div class="mem-kpi card is-cyan">
       <div class="mem-kpi-head"><span class="mem-kpi-ico">${icon('activity', 15)}</span><span class="mem-kpi-label">进行中任务数</span></div>

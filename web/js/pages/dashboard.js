@@ -97,7 +97,7 @@ function heroHTML(ctx) {
   }).join('');
 
   return `
-  <section class="dash-hero" style="margin:0;padding:0;border:0;background:transparent;box-shadow:none">
+  <section class="dash-hero dash-hero-embedded">
     <div class="dash-hero-copy">
       <div class="dash-hero-kicker"><span class="dot accent"></span> TEAM PROGRESS · ${escapeHTML(team.season)}</div>
       <h2 class="dash-hero-name">${escapeHTML(team.teamName)}</h2>
@@ -109,18 +109,8 @@ function heroHTML(ctx) {
         <span class="badge neutral">${escapeHTML(ctx.summary.members.length)} 名队员</span>
       </div>
     </div>
-    <div class="dash-hero-total">
-      <div class="dash-overall-head">
-        <span>队伍总进度 <small>五组等权平均</small></span>
-        <b>${escapeHTML(team.overall)}<small>%</small></b>
-      </div>
-      ${progressHTML(team.overall, { size: 'xl', label: '队伍总进度' })}
-      <div class="dash-overall-foot">
-        <span>机械 ${team.groups.mechanical}%</span><span>电控 ${team.groups.electrical}%</span><span>算法 ${team.groups.algorithm}%</span><span>硬件 ${team.groups.hardware}%</span><span>运营 ${team.operations}%</span>
-      </div>
-    </div>
     <div class="dash-hero-visual">
-      ${ringHTML(team.overall, { size: 148, stroke: 12, label: '队伍总进度', ariaLabel: `队伍总进度 ${team.overall}%` })}
+      ${ringHTML(team.overall, { size: 136, stroke: 11, label: '五组总进度', ariaLabel: `队伍总进度 ${team.overall}%` })}
       <div class="dash-groups">${groupBars}</div>
     </div>
   </section>`;

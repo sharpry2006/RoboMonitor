@@ -51,3 +51,20 @@
 - **图片与文件附件**：`vault.js` 新增附件 API（`saveAttachment/getAttachment`），路径 `attachments/att-<time>-<rand>-<safeName>`；浏览器 Vault 升级 IDB_VERSION=2 新建 `attachments` store（localStorage 回退 `rm.vault.attachments.v1`），本地文件夹写真实二进制文件；附件不进文档列表/同步集合/export；`docs.js` `mediaUrls` 缓存 + `preloadMedia` + `resolveMedia` 注入 dataURL，DOM 以 `data-attach` 回写相对路径；工具栏按钮、`+` 菜单（13 项）、斜杠命令（14 项）、隐藏 input、粘贴图片（`onPasteFiles` + `captureInsertPoint`）、拖拽文件（按类型分流）；`insertImage/insertAttachment` 默认 `block:true` 新段落不替换选区；附件链接 `.rm-attachment-link` 可点击下载；图片 ≤10MB、文件 ≤30MB。
 - **右键菜单与桥接**：`.re-ctx-menu/.re-ctx-sub`（格式/颜色子菜单/链接/剪切复制粘贴/块操作/表格行列/只读仅复制），mousedown preventDefault 保留选区，外点/Esc/滚动/resize 关闭；`rich-editor` 新增 `onTouch` 在 `scheduleChange` 时通知宿主，修复浮层点击（颜色选择/右键）不触发 docs `editorTouched` 导致不保存的问题；`docs.js` 侧边栏摘要改用 `markdownToPlainText(doc.excerpt)` 去除 span 标签。
 - **验证**：新增单测 rich-editor 17、markdown 13、vault 14（全量 266/266），check-web 38/157/26，integration 19/19；Chrome CDP 全流程通过（颜色/高亮 DOM+Markdown 持久化+重开恢复、右键菜单 16 项+颜色子菜单、图片与文件插入/持久化/重开恢复/下载属性、合成粘贴图片、`+` 菜单 13 项、选区工具栏含颜色/高亮，0 控制台错误）；提交 `c2f5093`。
+
+## 2026-12-22 · 全站 UI 视觉升级与核心痛点修复（用户反馈继续审视优化）
+- **视觉体系升级**：将灰闷厚描边深色与偏平浅色重构为 Linear / Raycast 风格的 Obsidian-Slate（深色 `#0c0e12 / #11141a / #161a22` + hairline 半透明描边）与 Alabaster-Paper（浅色 `#f5f6f8 / #ffffff`），主按钮独立 `--accent-fill` 保证白字对比度，同步更新 5 套强调色预设；弱化刺眼彩虹 KPI 边条与收藏供应商整框黄边，保留 3D 预览舞台契约。
+- **图表 bug 与精致化**：修复 `barsSVG` 小范围整数按 4 等分导致刻度 `0/1/3/4/5` 错位（`niceScale` 整数步长 + 回归单测），升级为顶部圆角柱体与虚线网格；财务柱图 Y 轴统一 `¥0 / ¥6k / ¥12k` 格式。
+- **性能与稳定性**：`src/server.mjs` `serveStatic()` 增加内存缓存（128 项、按 `mtimeMs/size` 失效）、预压缩 gzip 与弱 `ETag`/`304`；`web/js/app.js` 增加 `renderSeq` 防路由并发竞态，并在页面内输入框聚焦时暂缓 `rm:data` 重建、失焦后补刷。
+- **文案与冗余清理**：总览 Hero 去重并去 inline style；赛季页去重「新建赛季」按钮；设置/赛季去除内部开发术语；打印机 0 台在线不再显示绿点；任务页补齐 eyebrow；初始化界面去除左右重复文案。
+- **验证**：`check-web` 38/157/26、`npm test` **267/267**、`integration-sync` **19/19**、ETag/304 实测通过、深浅双主题 Chrome CDP 截图复核 0 错误 0 溢出。
+
+## 2026-12-22 · 首屏精简、路由懒加载与 4 套可切换艺术风格全量落地（用户确认「全都落实，写成可切换」）
+- **首屏冗余压缩与顶栏收纳**：财务页左卡仅聚焦「可用余额 + 总体执行率 + 分段条」，右 2×2 KPI 去重为「预算总额 / 已发生支出 / 在途报销 / 收入已到账（含净现金流）」；成员页去掉 `ROSTER` 角标与 6 人头像堆叠改为状态分段条；维护页新增横向紧凑空态 `.ms-empty-compact`；顶栏精简为 7 个高频控件并把次要入口收纳进 `⋯` 更多菜单。
+- **路由级与弹窗动态 `import()`**：`web/js/app.js` 全部 15 个页面模块与 `import-dialog.js` 按需加载（静态启动图降至 14 模块 / 324.9 KB），`scripts/check-web.mjs` 支持动态 `import()` 静态校验。
+- **4 套可切换艺术风格皮肤**：经 `@思考的哈基米` 评审去扁平化并完成 Demo 面板 3 个独立世界观槽位后，按用户指示全部落入正式项目：新增 `web/css/skins.css` 与本地 `/assets/themes/{cyberpunk,sketch,impasto}-hero.jpg`，扩展 `web/js/appearance.js`（`SKIN_PRESETS`）、`web/js/theme-init.js`（`rm-skin` 防闪烁）、外观弹窗 4 卡片选择器、顶栏 `⋯` 菜单即时切换与 `Ctrl K` 命令面板动作；保持零外链与严格 CSP。
+
+## 2026-12-22 · 发布 v1.0.0 至 GitHub（用户确认「全留，加 MIT，直接推」）
+- **质量把关**：完成全量 15 路由/5 皮肤/认证/API 实测（@测试鱼）、代码优雅度/安全/发布卫生审计（@调研鱼）、一次性修复与精简（@代码鱼）、独立最终边界复查（@思考的哈基米）及主控 3 处收尾修复。
+- **关键隐私与体验决定**：全新本地库默认免登录进入主界面（可选从顶栏 `⋯` 启用登录保护）；背景图片（dataURL）严格仅存浏览器本地、绝不上传 `/api/me/prefs`；彻底移除硬编码本机路径；`RM_AI_TOKEN` 接入 `docker-compose.yml`；105 枚纯内联 SVG 视觉资产全部真实挂载。
+- **开源发布决定**：保留 `.vibeboss-memory/` 在仓库中，新增 MIT `LICENSE`（`package.json` 同步 `"license": "MIT"`），配置 `origin = https://github.com/sharpry2006/RoboMonitor.git`，提交并推送 `main` 与标签 `v1.0.0`。

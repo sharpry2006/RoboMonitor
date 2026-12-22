@@ -1196,6 +1196,9 @@ export function createMonitorServer(options = {}) {
   }
 
   // ---- 静态文件（仅 local）----
+  const staticCache = new Map();
+  const MAX_STATIC_CACHE_ENTRIES = 128;
+
   function serveStatic(req, res, segments) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return sendJson(res, 405, { ok: false, error: '请求方法不允许' }, { Allow: 'GET, HEAD' });
@@ -1223,30 +1226,53 @@ export function createMonitorServer(options = {}) {
       return sendJson(res, 404, { ok: false, error: '资源不存在' });
     }
     if (!st.isFile()) return sendJson(res, 404, { ok: false, error: '资源不存在' });
-    let data;
-    try {
-      data = readFileSync(target);
-    } catch {
-      return sendJson(res, 500, { ok: false, error: '读取静态资源失败' });
-    }
     const ext = path.extname(target).toLowerCase();
     const mime = MIME_TYPES[ext] || 'application/octet-stream';
     const isText = TEXT_EXTENSIONS.has(ext);
+    const cacheControl = NO_CACHE_EXTENSIONS.has(ext) ? 'no-cache' : 'public, max-age=86400';
+    let entry = staticCache.get(target);
+    if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
+      let data;
+      try {
+        data = readFileSync(target);
+      } catch {
+        return sendJson(res, 500, { ok: false, error: '读取静态资源失败' });
+      }
+      let gzip = null;
+      if (isText && data.length > 1024) {
+        try {
+          gzip = gzipSync(data, { level: 6 });
+        } catch {
+          gzip = null;
+        }
+      }
+      const etag = `W/"${st.size.toString(16)}-${Math.trunc(st.mtimeMs).toString(16)}"`;
+      entry = { mtimeMs: st.mtimeMs, size: st.size, data, gzip, etag };
+      if (staticCache.size >= MAX_STATIC_CACHE_ENTRIES) {
+        const oldestKey = staticCache.keys().next().value;
+        if (oldestKey !== undefined) staticCache.delete(oldestKey);
+      }
+      staticCache.set(target, entry);
+    }
     const headers = {
       'Content-Type': mime,
-      'Cache-Control': NO_CACHE_EXTENSIONS.has(ext) ? 'no-cache' : 'public, max-age=86400',
+      'Cache-Control': cacheControl,
+      ETag: entry.etag,
       'X-Content-Type-Options': 'nosniff',
     };
-    let body = data;
+    if (entry.gzip) headers.Vary = 'Accept-Encoding';
+    const ifNoneMatch = String(req.headers['if-none-match'] || '');
+    if (ifNoneMatch && ifNoneMatch.split(',').some((tag) => tag.trim() === entry.etag)) {
+      res.writeHead(304, headers);
+      res.end();
+      return undefined;
+    }
+    let body = entry.data;
     const acceptEncoding = String(req.headers['accept-encoding'] || '');
-    if (isText && data.length > 1024 && /(?:^|,|\s)gzip(?:;|,|\s|$)/i.test(acceptEncoding)) {
-      try {
-        body = gzipSync(data, { level: 6 });
-        headers['Content-Encoding'] = 'gzip';
-        headers.Vary = 'Accept-Encoding';
-      } catch {
-        body = data;
-      }
+    if (entry.gzip && /(?:^|,|\s)gzip(?:;|,|\s|$)/i.test(acceptEncoding)) {
+      body = entry.gzip;
+      headers['Content-Encoding'] = 'gzip';
+      headers.Vary = 'Accept-Encoding';
     }
     headers['Content-Length'] = body.length;
     res.writeHead(200, headers);

@@ -1,4 +1,5 @@
 import { icon } from './icons.js';
+import { skinCornerSVG, skinDividerSVG, skinEmptySVG, skinSpotSVG } from './skin-art.js';
 import {
   clamp, escapeHTML, fmtDate, hueFor, initials, num, round,
 } from './utils.js';
@@ -66,7 +67,11 @@ export function emptyHTML(opts = {}) {
   const title = opts.title || '暂无数据';
   const text = opts.text || '';
   const action = opts.action || '';
-  return `<div class="empty"><div class="empty-icon">${icon(iconName, 22)}</div><div class="empty-title">${escapeHTML(title)}</div>${text ? `<div class="empty-text">${escapeHTML(text)}</div>` : ''}${action}</div>`;
+  const art = skinEmptySVG();
+  const visual = art
+    ? `<div class="empty-art" data-skin-empty aria-hidden="true">${art}</div>`
+    : `<div class="empty-icon">${icon(iconName, 22)}</div>`;
+  return `<div class="empty">${visual}<div class="empty-title">${escapeHTML(title)}</div>${text ? `<div class="empty-text">${escapeHTML(text)}</div>` : ''}${action}</div>`;
 }
 
 export function pageHead(opts = {}) {
@@ -74,7 +79,7 @@ export function pageHead(opts = {}) {
     ? `<div class="eyebrow">${escapeHTML(opts.eyebrow)}</div>`
     : '';
   const subtitle = opts.subtitle ? `<p class="page-sub">${opts.subtitle}</p>` : '';
-  return `<header class="page-head"><div class="page-head-main">${eyebrow}<h1 class="page-title">${escapeHTML(opts.title || '')}</h1>${subtitle}</div>${opts.actions ? `<div class="page-actions">${opts.actions}</div>` : ''}</header>`;
+  return `<header class="page-head"><span class="skin-card-corner" data-skin-corner aria-hidden="true">${skinCornerSVG()}</span><div class="page-head-main">${eyebrow}<div class="page-title-row"><h1 class="page-title">${escapeHTML(opts.title || '')}</h1><span class="page-head-spot" data-skin-spot aria-hidden="true">${skinSpotSVG()}</span></div>${subtitle}</div>${opts.actions ? `<div class="page-actions">${opts.actions}</div>` : ''}<div class="page-head-divider" data-skin-divider aria-hidden="true">${skinDividerSVG()}</div></header>`;
 }
 
 export function sectionHead(opts = {}) {
@@ -280,8 +285,12 @@ const TOAST_ICONS = { success: 'checkCircle', error: 'xCircle', warning: 'alert'
 export function toast(message, type = 'info', options = {}) {
   const root = document.getElementById('toast-root');
   if (!root) return;
+  if (options.key) {
+    root.querySelectorAll(`[data-toast-key="${CSS.escape ? CSS.escape(options.key) : options.key}"]`).forEach((old) => old.remove());
+  }
   const el = document.createElement('div');
   el.className = `toast ${type}`;
+  if (options.key) el.dataset.toastKey = String(options.key);
   el.setAttribute('role', type === 'error' ? 'alert' : 'status');
   el.innerHTML = `${icon(TOAST_ICONS[type] || 'info', 17)}<div class="toast-main">${options.title ? `<div class="toast-title">${escapeHTML(options.title)}</div>` : ''}<div>${escapeHTML(message)}</div></div><button type="button" class="icon-btn sm toast-close" aria-label="关闭提示">${icon('close', 14)}</button>`;
   root.append(el);

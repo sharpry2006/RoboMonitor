@@ -1,6 +1,7 @@
 {
   "name": "robomaster-monitor",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "RoboMaster Monitor · 战队备赛战情台（Node.js 24+，内置 node:sqlite，零 npm 依赖）",

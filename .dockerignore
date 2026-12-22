@@ -1,6 +1,9 @@
 # 运行 server 镜像只需要 package.json 与 src/；以下内容均不进入构建上下文
 .git
 .vibeboss-memory
+.vibeboss
+.tmp_analog
+.vault-check.out
 .gitignore
 .gitattributes
 .env

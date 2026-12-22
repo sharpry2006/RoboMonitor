@@ -285,7 +285,7 @@ const screenSeq = new WeakMap();
 function brandHTML(mode) {
   const isSetup = mode === 'setup';
   const subtitle = isSetup
-    ? '首次使用请创建管理员账号'
+    ? '设置战队的首个管理员账号，开启成员协作与权限管理'
     : '让每位队员的进度、任务与页面各就各位';
   const kicker = isSetup ? '首次初始化' : '战队账号登录';
   const kickerIcon = isSetup ? 'rocket' : 'flag';
@@ -497,7 +497,7 @@ function renderSetupScreen(container, status, ctx) {
           <span class="auth-card-glyph">${icon('shield', 18)}</span>
           <div class="auth-card-head-text">
             <h2 class="auth-card-title" id="auth-card-title">初始化管理员账号</h2>
-            <p class="auth-card-sub">首次使用请创建管理员账号，创建后将自动登录</p>
+            <p class="auth-card-sub">创建后将自动登录，并可继续配置成员账号</p>
           </div>
         </header>
         <form class="auth-form" id="auth-setup-form" novalidate>
@@ -534,6 +534,7 @@ function renderSetupScreen(container, status, ctx) {
           </div>
           <div class="auth-error" id="auth-setup-error" role="alert" aria-live="assertive" hidden></div>
           <button class="btn primary lg auth-submit" type="submit" id="auth-setup-submit">${icon('shield', 16)}<span>创建管理员账号</span></button>
+          ${ctx.onCancel ? `<button type="button" class="btn ghost auth-cancel" data-auth-cancel>${icon('arrowLeft', 15)}<span>暂不启用 / 返回</span></button>` : ''}
         </form>
         <footer class="auth-card-foot">${icon('info', 13)}<span>该账号将拥有全部管理权限，登录后可继续创建其他成员账号与角色页面模板。</span></footer>
       </section>
@@ -547,6 +548,12 @@ function renderSetupScreen(container, status, ctx) {
   bindPasswordToggles(screen || container);
   bindErrorClear(form, errorEl);
   const submitBtn = form.querySelector('#auth-setup-submit');
+  const cancelBtn = container.querySelector('[data-auth-cancel]');
+  if (cancelBtn) {
+    cancelBtn.addEventListener('click', () => {
+      if (typeof ctx.onCancel === 'function') invokeCallback(ctx.onCancel);
+    });
+  }
   let submitting = false;
 
   form.addEventListener('submit', async (event) => {
@@ -625,7 +632,7 @@ function showAuthScreen(container, status, ctx) {
 /**
  * 全屏登录 / 首次初始化界面。
  * @param {Element} root 挂载容器（缺省为 #app）
- * @param {{ status?: object, onAuthenticated?: (user: object) => void }} [options]
+ * @param {{ status?: object, onAuthenticated?: (user: object) => void, onCancel?: () => void }} [options]
  */
 export function renderAuthScreen(root, options = {}) {
   const container = root || (typeof document !== 'undefined' ? document.getElementById('app') : null);
@@ -634,7 +641,10 @@ export function renderAuthScreen(root, options = {}) {
     return null;
   }
   const opts = options && typeof options === 'object' ? options : {};
-  const ctx = { onAuthenticated: typeof opts.onAuthenticated === 'function' ? opts.onAuthenticated : null };
+  const ctx = {
+    onAuthenticated: typeof opts.onAuthenticated === 'function' ? opts.onAuthenticated : null,
+    onCancel: typeof opts.onCancel === 'function' ? opts.onCancel : null,
+  };
   const seq = (screenSeq.get(container) || 0) + 1;
   screenSeq.set(container, seq);
   const isCurrent = () => screenSeq.get(container) === seq;
