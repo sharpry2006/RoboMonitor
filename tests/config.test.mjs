@@ -38,6 +38,7 @@ test('本地设置默认值与契约 §4.5 完全一致', () => {
     theme: 'system',
     syncServerUrl: '',
     syncToken: '',
+    syncPeers: [],
     syncIntervalSec: 20,
     autoSync: true,
     solidworksPath: '',

@@ -1,21 +1,21 @@
 # 现状
 
 ## 项目概况
-RoboMaster Monitor **v1.0.0** · Node 24 零依赖 + 原生 ESM 前端 + node:sqlite（MIT 许可证）。local 模式 127.0.0.1:8787；远程仓库 `origin = https://github.com/sharpry2006/RoboMonitor.git`（已发布 `main` 分支与 `v1.0.0` 标签）。
+**RoboMonitor**（Node 24 零依赖 + 原生 ESM 前端 + node:sqlite，MIT 许可证）。local 模式 127.0.0.1:8787；远程仓库 `origin = https://github.com/sharpry2006/RoboMonitor.git`。已完成全部三批升级（品牌统一 + 开赛/容灾闭环 + 减法瘦身 + 单源任务/脱敏大屏/跨页闭环 + HLC 字段级合并/多 Peer 同步）并通过独立最终复查与全量回归。
 
-## 视觉与 5 套可切换艺术风格
-- `web/css/skins.css` + `web/js/skin-art.js`（**105 枚独立纯内联 SVG**，全部挂载，107 个唯一 `<defs>` ID，0 重复 ID/外链/内联事件）+ `web/js/appearance.js` + `web/js/theme-init.js` + `web/assets/themes/*.jpg`（4 张本地主视觉）。
-- 5 套皮肤：`shinkawa`（锋墨机甲）、`cyberpunk`（赛博霓虹）、`sketch`（手绘手账）、`impasto`（重彩工坊）、`standard`（现代工作台）；支持顶栏 `⋯` 菜单、外观弹窗（含色卡条与徽记预览）、`Ctrl K` 命令面板即时切换。
-
-## 关键架构与安全边界
-- 全新本地库默认免登录进入主界面；顶栏 `⋯` 菜单在 `needsSetup` 时提供可选「启用登录保护」（初始化前清理定时器与 `shellReady`）；免登录访问 `#/display` 正常加载引导数据与全局监听。
-- 新建车辆不再默认塞 0% 模块，四维 100% 正常自动在编；新建赛季后新会话默认进入 active 当前新赛季。
-- 外观背景图（dataURL）严格仅存本机浏览器 `localStorage['rm.appearance.v1']`、永不上传；登录用户的非图片偏好 350ms 防抖同步至 `/api/me/prefs`（`switchSkinQuick` 会取消待触发定时器）；非 admin 切主题仅记录会话覆盖、不调 admin-only 接口。
-- 彻底清除硬编码本机路径；`docker-compose.yml` 补传 `RM_AI_TOKEN`；`.dockerignore` 排除 `.vibeboss/`、`.tmp_analog/`、`.vault-check.out`；静态文件支持内存缓存 + gzip + 弱 `ETag`/`304`（含 `Vary: Accept-Encoding`）。
+## 核心架构与功能
+- **统一品牌 `RoboMonitor`**：全部前端/后端/Bot/战报/文档/启动脚本已统一，保留向后兼容技术标识（`data/rmmonitor.sqlite`、`rmmonitor-*.sqlite`、`RM_*`、`rm_session`、`rm.*`/`rm-*`、`rm-sync`/`rm_data`、`service: 'robo-master-monitor'` + 新增 `brand: 'RoboMonitor'`、`/rm` 指令）。
+- **视觉与主题**：Obsidian-Slate / Alabaster-Paper 默认界面 + 5 套可切换艺术风格皮肤 + 105 枚全部挂载的纯内联 SVG 视觉资产；4 张主题主视觉已压缩至 **0.40 MB**（-83%，已剥离 C2PA/EXIF）。总览默认 `captain` 预设 **7 张核心卡**、侧栏 **4 组**。
+- **开赛与容灾闭环**：`POST /api/data/clear-seed`（`seed`/`all`）、`POST /api/import`（`merge`/`replace`，兼容 `/api/export`）、`POST /api/backups/:file/restore`（`quick_check` + 自动备份 + 保留账号会话），设置页全量接入。
+- **单源数据、大屏与跨页闭环**：
+  - `#/tasks` 与 `#/progress` 共用 **SQLite `tasks` 唯一权威源**（旧浏览器 Vault 任务提供安全迁入/导出，默认不删旧文件）；`#/docs` 专注 Markdown Vault。
+  - `GET /api/display` 只读脱敏（local 免登录可看、server 走机器令牌），`#/display` 15s 自动刷新，含比赛倒计时与检录完成度。
+  - 报销补 `vehicleId`、车辆财务防双计（`remaining` 与 `estimatedRemaining` 分离）、采购/车辆一键发起报销回写 `reimbId`、现金赞助商一键同步 `spo-<id>` 收入流水、维护/打印失败一键转待办、12 项出赛检录清单、顶栏/总览倒计时与本周焦点行动条。
+- **Local-First 混合同步**：HLC 混合逻辑时钟 + 顶层/`progress.*` 字段级 LWW + 对象数组按子项 `id` 合并 + `sync_conflicts` 冲突留痕与解决（`GET /api/sync/conflicts`、`POST /api/sync/conflicts/:id/resolve`）+ 多 Peer `syncPeers[]`（全目标成功才清脏，支持可选 `RM_PEER_SYNC_TOKEN` 局域网直连）；老客户端无 HLC 完全兼容。
+- **复查修复（2026-12-23）**：阻断原型污染（`__proto__`/`constructor`/`prototype`）、修复嵌套 `id` 数组冲突写回、多 Peer 失败保留脏记录、禁止 `lead` 借 `apply_loser` 越权改 `settings`、前端纯 `syncPeers` 模式识别、消除同节点顺序编辑误报冲突。
 
 ## 文档与验证基线
-- `LICENSE`（MIT）、`README.md`、`docs/API.md`、`docs/CONTRACT.md` 已同步为最新实现；保留 `.vibeboss-memory/`。
-- `node scripts/check-web.mjs`：**39 JS 模块 / 160 相对导入 / 27 `index.html` 资源**（`app.js` 静态启动图 15 模块 / 428.0 KiB）。
-- `node --test`：**271/271 通过**。
+- `LICENSE`（MIT）、`README.md`、`docs/API.md`、`docs/CONTRACT.md`、`docs/QQ-BOT.md` 已同步为最新实现；`docs/screenshots/` 已刷新最新 `RoboMonitor` 截图（深/浅各 10 张，无本机用户名）。
+- `node scripts/check-web.mjs`：**39 JS 模块 / 162 相对导入 / 27 `index.html` 资源**（`app.js` 静态启动图 15 模块 / 446.7 KiB）。
+- `node --test`：**29 个测试文件 / 302/302 通过**。
 - `node scripts/integration-sync.mjs`：**19/19 通过**。
-- 后续迭代候选：压缩 `web/assets/themes/*.jpg`（2.33 MB）、刷新 `docs/screenshots/*.png`、同步 `spec/collaboration.md` / `spec/editor-ux.md` 的旧测试基线。

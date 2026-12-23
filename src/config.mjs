@@ -12,6 +12,7 @@ export const DEFAULT_LOCAL_SETTINGS = Object.freeze({
   theme: 'system',
   syncServerUrl: '',
   syncToken: '',
+  syncPeers: [],
   syncIntervalSec: 20,
   autoSync: true,
   solidworksPath: '',
@@ -46,6 +47,7 @@ const MAX_DASHBOARD_PRESETS = 6;
 const MAX_DASHBOARD_WIDGETS = 40;
 const MAX_DASHBOARD_TEXT_LEN = 200;
 const DASHBOARD_WIDGET_SPANS = new Set([3, 4, 5, 6, 8, 12]);
+const MAX_SYNC_PEERS = 16;
 
 export function parseBoolEnv(value, fallback) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -150,6 +152,30 @@ export function validateLocalSettingsPatch(patch) {
         values.syncToken = assertString(raw, key, '同步令牌', MAX_TOKEN_LEN).trim();
         break;
       }
+      case 'syncPeers': {
+        if (!Array.isArray(raw)) throw new AppError('同步 Peer 列表必须是数组', 400);
+        if (raw.length > MAX_SYNC_PEERS) throw new AppError(`同步 Peer 最多 ${MAX_SYNC_PEERS} 个`, 400);
+        const seen = new Set();
+        const peers = [];
+        for (let i = 0; i < raw.length; i += 1) {
+          const item = raw[i];
+          if (!isPlainObject(item)) throw new AppError(`第 ${i + 1} 个同步 Peer 必须是对象`, 400);
+          const id = assertString(item.id, key, `同步 Peer[${i}].id`, 64).trim();
+          if (!id) throw new AppError(`同步 Peer[${i}].id 不能为空`, 400);
+          if (seen.has(id)) throw new AppError(`同步 Peer id 不能重复：${id}`, 400);
+          seen.add(id);
+          const name = assertString(item.name, key, `同步 Peer[${i}].name`, 100).trim();
+          const url = assertString(item.url, key, `同步 Peer[${i}].url`, MAX_PATH_LEN).trim();
+          if (!isHttpUrl(url)) throw new AppError(`同步 Peer[${i}].url 必须是 http(s) 地址`, 400);
+          const token = assertString(item.token, key, `同步 Peer[${i}].token`, MAX_TOKEN_LEN).trim();
+          if (typeof item.enabled !== 'boolean') {
+            throw new AppError(`同步 Peer[${i}].enabled 必须是布尔值`, 400);
+          }
+          peers.push({ id, name: name || id, url, token, enabled: item.enabled });
+        }
+        values.syncPeers = peers;
+        break;
+      }
       case 'syncIntervalSec': {
         if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > 86400) {
           throw new AppError('同步间隔必须是非负整数（秒，0–86400）', 400);
@@ -195,7 +221,7 @@ export function validateLocalSettingsPatch(patch) {
 
 /** 合并默认值 → 环境变量覆盖 → 数据库已保存值（用户显式保存的值优先）。 */
 export function resolveLocalSettings({ stored = {}, env = process.env, repoRoot = REPO_ROOT } = {}) {
-  const settings = { ...DEFAULT_LOCAL_SETTINGS };
+  const settings = { ...DEFAULT_LOCAL_SETTINGS, syncPeers: [] };
   for (const [key, envName] of Object.entries(ENV_SETTING_MAP)) {
     const raw = env?.[envName];
     if (raw === undefined || raw === '') continue;
@@ -327,6 +353,7 @@ export function loadConfig({ argv = process.argv.slice(2), env = process.env, cw
   const backupKeepRaw = parseNonNegativeInt(env.RM_BACKUP_KEEP, 14, 'RM_BACKUP_KEEP');
   const backupKeep = Math.max(1, backupKeepRaw);
   const syncToken = String(env.RM_SYNC_TOKEN ?? '').trim();
+  const peerSyncToken = String(env.RM_PEER_SYNC_TOKEN ?? '').trim();
   const botToken = String(env.RM_BOT_TOKEN ?? '').trim() || syncToken;
   const aiToken = String(env.RM_AI_TOKEN ?? '').trim() || botToken;
   const onebotApiUrl = String(env.RM_ONEBOT_API_URL ?? '').trim().replace(/\/+$/, '');
@@ -353,6 +380,7 @@ export function loadConfig({ argv = process.argv.slice(2), env = process.env, cw
     backupIntervalMin,
     backupKeep,
     syncToken,
+    peerSyncToken,
     botToken,
     aiToken,
     onebotApiUrl,
@@ -377,6 +405,7 @@ export const HELP_TEXT = `RoboMonitor ${VERSION}
   PORT / HOST               监听端口 / 地址（local 默认 127.0.0.1，server 默认 0.0.0.0）
   RM_DATA_DIR=./data        数据目录（SQLite 与备份）
   RM_SYNC_TOKEN=            同步服务令牌（server 模式）
+  RM_PEER_SYNC_TOKEN=       局域网直连对等同步令牌（local 模式；未设时不开放 /api/sync/push|pull）
   RM_BOT_TOKEN=             QQ 机器人查询令牌（未设回退 RM_SYNC_TOKEN）
   RM_AI_TOKEN=              AI 分析接口令牌（未设回退 RM_BOT_TOKEN / RM_SYNC_TOKEN）
   RM_BACKUP_INTERVAL_MIN=720  定时备份间隔（分钟，0 禁用）

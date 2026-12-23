@@ -123,6 +123,8 @@ test('local API：health 与 bootstrap 结构、种子数据、默认设置与�
       pushed: 0,
       pulled: 0,
       pending: 77,
+      peers: [],
+      conflictCount: 0,
     });
     assert.deepEqual(boot.status.launch, {
       solidworks: { found: false, path: '', source: 'missing' },
@@ -260,7 +262,7 @@ test('local API：local-settings 形状、校验、局部合并与环境覆盖',
     assert.equal(res.json.settings.forumUrl, 'https://forum.example.com');
     assert.equal(res.json.settings.bambuDataDir, ctx.bambuDir);
     for (const key of Object.keys(res.json.settings)) {
-      assert.equal(res.json[key], res.json.settings[key], `顶层平铺 ${key}`);
+      assert.deepEqual(res.json[key], res.json.settings[key], `顶层平铺 ${key}`);
     }
 
     // 局部合并 + 未知键忽略

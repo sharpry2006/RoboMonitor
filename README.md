@@ -1,6 +1,6 @@
-# RM 战情台 · RoboMaster Progress Hub
+# RoboMonitor
 
-> 把一支 RoboMaster 战队的**研发进度、预算健康、队员负荷、加工/赞助、3D 原理图与打印机状态**放进一个本地优先的「战情台」。
+> 把一支 RoboMaster 战队的**研发进度、预算健康、队员负荷、采购报销、加工/赞助、3D 原理图、出赛检录与打印机状态**放进一个本地优先的「RoboMonitor」。
 >
 > 界面默认采用 Obsidian-Slate 深色 / Alabaster-Paper 浅色现代工作台风格，并内置 5 套可实时切换的艺术风格皮肤（锋墨机甲 / 赛博霓虹 / 手绘手账 / 重彩工坊 / 现代工作台）；**零 npm 依赖、零构建步骤**，3D 渲染完全留在本机浏览器。
 
@@ -10,13 +10,13 @@
 
 - **本地优先，服务器只做同步与备份**：界面、SQLite、3D 渲染、快捷启动、打印机采集全部运行在本机 `local` 进程；Docker 里的 `server` 模式只有 JSON API，不托管前端，资源占用低（Compose 限制 256 MB）。
 - **一屏战情**：队伍总进度（机械 / 电控 / 算法 / 硬件 / 运营五组等权）、单车四维进度、预算检测、最新流水、报销进度、额外项目、任务脉冲、队员负荷、加工商、赞助商与打印机。
-- **Markdown 三支柱（V2）**：`#/display` 对外展示大屏（时钟 / 队伍与车辆模块进度 / 任务总览 / 队员任务 / 全屏 / 自动刷新，未登录也可查看）、`#/tasks` 轻量任务协作（仅未完成 / 完成两态、日 / 周 / 月 / 赛季、多负责人、按时间 / 按人 / 按车三视图、智能快捷输入、乐观更新、已完成折叠）、`#/docs` 文档与归档（模板新建、Markdown Vault、所见即所得编辑、自动保存、冲突副本、导入导出、大纲与阅读模式）。数据以 Markdown + YAML frontmatter 保存在浏览器 Vault（IndexedDB / localStorage / 本地文件夹），可从现有平台数据一键生成种子，详见 [docs/V2-PROPOSAL.md](docs/V2-PROPOSAL.md)。
+- **单源任务 + 实时大屏 + 文档归档**：`#/tasks`（飞书式两态轻量列表）与 `#/progress`（五态看板与详细视图）共用 **SQLite `tasks` 唯一权威源**（旧浏览器 Vault 任务提供安全迁入/导出）；`#/display` 对外展示大屏直连**只读脱敏 `GET /api/display`**（免登录可看、15s 自动刷新，含比赛倒计时与检录完成度）；`#/docs` 专注 Markdown Vault 文档与归档（IndexedDB / localStorage / 本地文件夹），详见 [docs/V2-PROPOSAL.md](docs/V2-PROPOSAL.md)。
 - **WYSIWYG 所见即所得块编辑器（飞书级体验）**：直接操作渲染后的正文，不显示 Markdown 源码；支持段落 / 标题 / 无序与有序列表 / 待办 / 引用 / 代码块 / 表格（表格上方 ＋行 / ＋列 / －行 / －列 实时增删，焦点自动落位）/ 分割线。选区浮出格式工具栏（加粗 / 斜体 / 删除线 / 行内代码 / 链接 / 文字颜色 / 背景高亮 / 清除格式），块左侧 `+` 打开 13 类插入菜单（含图片、文件）、`⋮⋮` 拖拽排序或打开块菜单（上移 / 下移 / 复制 / 在下方插入 / 删除），大纲随滚动高亮当前章节；支持 **文字颜色与背景高亮调色板**（顶部工具栏 / 选区浮动工具栏 / 右键菜单，Markdown 以 `<span style="color:…;background-color:…">` 安全白名单持久化）、**右键上下文菜单**（格式 / 颜色 / 剪切复制粘贴 / 块操作 / 表格行列操作）、**本地图片与文件附件**（工具栏按钮、`+` 插入菜单、斜杠命令、粘贴图片、拖拽文件；附件保存在 Vault `attachments/`，Markdown 使用相对路径引用，可在本地文件夹 Vault 中成为真实文件，重新打开自动恢复显示并支持下载）；支持 Markdown 快捷输入、斜杠菜单、块级键盘操作、粘贴纯文本自动拆段、HTML 白名单转义。**无缝自动保存**：输入停顿 600ms 自动落盘，切换文档 / 新建 / 导入 / 离开页面 / 切换存储前自动补存最新修改，不再弹出「放弃未保存的修改」确认框；空标题自动回退为标题/首行/未命名文档；仅在保存失败或发生外部修改冲突时中止切换并提示。
 - **用户认证与角色权限**：可选启用登录（全新本地库默认免登录直接进入，可通过顶栏 `⋯` 菜单「启用登录保护」或 `/api/auth/setup` 初始化首个管理员）；`admin` / `lead` / `member` / `viewer` 四级角色与组别（机械 / 电控 / 算法 / 硬件 / 运营），支持个人页面配置与角色模板；密码使用 `scrypt` 加盐哈希、HttpOnly 会话 Cookie、连续失败锁定。未初始化用户时行为与未启用认证完全一致。
 - **赛季与归档**：`#/seasons` 支持新建赛季、归档旧赛季并填写归档说明、只读回看历史赛季快照（车辆 / 任务 / 预算 / 队员统计）。
 - **车辆 3D 整车设计临时预览**：主要接受 `.step/.stp` 与 `.sldprt/.sldasm`——STEP 在浏览器本地解析并**按真实曲线采样**（`LINE` / `CIRCLE` / `ELLIPSE` / `B_SPLINE_CURVE_WITH_KNOTS` / `POLYLINE`；整圆、圆弧 `same_sense`、样条控制点与 knots 求值）后生成密集线框，再用 Canvas 2D 做实时 3D 投影（拖动旋转、滚轮缩放、自动旋转、视角复位）；可见几何边界框自动剔除未引用控制点与轴心点，齿轮齿形/圆孔/圆角/样条轮廓都能正确显示。SLDPRT 识别 OLE 复合文档并提取内嵌 PNG/JPEG 缩略图，没有缩略图时给出文件信息与一键用 SolidWorks 打开；同时保留 PNG / JPG / WebP / GIF / SVG 图片兜底。文件只存在浏览器内存（Blob URL），**不上传、不入库**；不导入时显示内置参考原理图。
 - **标准件 / 加工件采购与整批报价**：每台车下都有标准件清单与加工件清单（名称/规格、数量、单价、小计、供应商/加工商），按供应商分组小计，支持填写整批议价总价与说明、计算节省额并一键复制询价清单；加工商可收藏为「优质供应商」在采购中优先展示；内置铨洲智造、XCNC 极限智造、嘉立创 CNC、魔猴网、裕禾智造、CNC71 等在线 CNC 报价入口。
-- **在编车辆维护**：四维进度平均达到 100% 的车辆自动转为「正式在编」，在车辆维护页（`#/maintenance`）可实时切换待命中 / 调试中 / 维护中 / 退役并记录状态变更历史；研发中车辆进度同页跟进。
+- **正式开赛、导入恢复与跨页闭环**：设置页提供**一键清空示例数据**（可填队名/赛季/目标/比赛日）、**JSON 导出文件合并/覆盖导入**、**历史快照一键恢复**（所有高危操作前强制自动 `VACUUM INTO` 备份并执行 `PRAGMA quick_check`）。采购清单可一键**发起报销**并回写零件 `reimbId` 防重复；现金赞助商到账可一键同步 `spo-<id>` 收入流水；在编车辆维护与失败打印任务可一键**转待办**；总览置顶**本周焦点行动条**与**赛前倒计时**，在编车辆支持 12 项**出赛检录清单**。
 - **All-in-One 总控层**：顶栏提醒中心铃铛（自动汇总逾期任务、待处理报销、预算预警、维护中车辆、打印异常、赞助/项目节点等）、快捷操作面板（新建 / 导入 / 分析 / CNC 报价入口）、一键 Markdown 队伍战报（复制/下载）、全局 Ctrl+K 搜索扩展到加工商/赞助商/预算分类/采购零件/在编车辆，以及全车队「采购与报价中心」（`#/procurement`）。
 - **文档 / 表格智能导入**：顶栏 `⋯` 菜单及快捷操作面板、以及任务、队员、车辆、财务、加工商、赞助商、车辆零件等列表页均支持上传 CSV / TSV / Markdown / JSON / Excel(.xlsx) / Word(.docx) 或粘贴文本，自动识别目标、智能列映射（中英文别名、枚举同义词、日期/金额/关联记录解析）、预览校验后批量写入；文件只在浏览器本地解析，不上传服务器。
 - **AI 分析 API（多 Agent 协作）**：`/api/ai/manifest`、`/api/ai/snapshot`（ETag/304、compact）、`/api/ai/report`（Markdown 战报）、`/api/ai/query`（意图 + 回答 + 数据切片）、`/api/ai/apply`（`baseUpdatedAt/baseRev` 条件批量写、冲突 409、单事务 ≤500 条、server 模式分配 rev）；支持 `X-Agent-Id` 标识与 `RM_AI_TOKEN` 鉴权，具体见 [docs/API.md](docs/API.md)。
@@ -25,7 +25,7 @@
 - **快捷启动**：顶部与车辆页一键打开 SolidWorks、Bambu Studio、RoboMaster 论坛；自动探测常见安装位置、注册表与开始菜单，也可以在设置中填写路径。
 - **打印机接入**：直接复用 `bambu-auto-notify` 的 `data/`（`print_log.csv` 与 `config.json`），读取 CSV 历史并连接局域网 MQTT 获取实时状态、进度与错误；支持页面刷新 CSV 与粘贴导入。
 - **QQ 机器人**：内置 `/api/bot/query` 纯文本查询与 OneBot 11 webhook（`/api/bot/onebot`），支持群内 @ 或 `/rm` 前缀；可查进度、车辆、财务、打印、队员、项目、赞助、加工。
-- **同步与备份**：记录级 LWW 同步（时间戳 + 规范 JSON 比较，删除用 tombstone），游标拉取，本地/远端 `VACUUM INTO` 快照备份与 JSON 导出。
+- **Local-First 混合同步与备份**：升级为 **HLC 混合逻辑时钟 + 字段级 LWW + 数组按子项 `id` 并集合并 + `sync_conflicts` 冲突留痕**（100% 兼容老客户端）；支持**多 Peer 同步目标**（可同时连接中心 Docker Hub 与局域网队友直连，配置 `RM_PEER_SYNC_TOKEN` 即可启用本地直连 `push/pull`），配合 `VACUUM INTO` 快照备份与 JSON 导入导出。
 - **零依赖**：Node.js 24 内置 `node:sqlite`、`fetch`、`WebSocket`；没有第三方 npm 包，没有外部 CDN、在线字体或图片。
 
 ## 界面预览
@@ -50,7 +50,7 @@
 | --- | --- |
 | ![加工商](docs/screenshots/manufacturers-dark.png) | ![赞助商](docs/screenshots/sponsors-dark.png) |
 
-> 截图由 `scripts/ui-audit.mjs` 在本机临时服务上生成（2026-12-22，1480×1020 视口，深色主题；`docs/screenshots/*-light.png` 为浅色主题）。浅色主题可在右上角切换。
+> 截图由 `scripts/ui-audit.mjs` 在本机临时服务上生成（2026-12-23，1480×1020 视口，深色主题；`docs/screenshots/*-light.png` 为浅色主题）。浅色主题可在右上角切换。
 
 ## 快速开始
 
@@ -80,9 +80,9 @@ npm run start:local
 
 打开 <http://127.0.0.1:8787>。首次启动会在 `data/` 创建 SQLite 数据库并写入一份**可展示的示例数据**（5 台车、9 名队员、20 项任务、7 个预算分类、14 笔流水、6 张报销单、5 个额外项目、5 家加工商、5 家赞助商）。之后所有修改都会保存在 `data/rmmonitor.sqlite`。
 
-首次启动默认**未启用登录**；在登录页初始化管理员账号（或调用 `/api/auth/setup`）后即启用用户认证，此后访问受保护接口与界面需要登录。V2 三支柱页面（`#/display`、`#/tasks`、`#/docs`）的数据保存在浏览器 Markdown Vault 中，与 SQLite 独立；可在文档归档页从现有平台数据生成种子，并在「存储」中切换 IndexedDB / localStorage / 本地文件夹。
+首次启动默认**未启用登录**；可通过顶栏 `⋯` 菜单「启用登录保护」或 `/api/auth/setup` 初始化管理员账号。`#/tasks` 与 `#/progress` 共用 SQLite 权威任务源；`#/display` 读取只读脱敏 `GET /api/display`（认证启用后仍免登录可看）；`#/docs` 使用浏览器 Markdown Vault（IndexedDB / localStorage / 本地文件夹）。
 
-> 需要干净重置时：停止服务后删除 `data/rmmonitor.sqlite*`（以及 `data/backups/` 如不再需要），重新启动即可重新生成示例数据。**不要删除正在使用的数据库文件。**
+> **正式开赛 / 恢复数据**：直接进入「设置 → 备份与导出 → 正式开赛 · 数据初始化与恢复」使用一键清空示例、导入 JSON 或恢复历史快照（所有操作前都会自动备份），**无需手动停服或删除数据库文件**。
 
 ### 方式二：Linux / macOS 本地运行
 
@@ -290,7 +290,7 @@ Content-Type: application/json
 响应：
 
 ```json
-{ "ok": true, "intent": "printers", "reply": "【RM 战情台 · 打印机】\n……" }
+{ "ok": true, "intent": "printers", "reply": "【RoboMonitor · 打印机】\n……" }
 ```
 
 local 模式的 `/api/bot/query` 不需要令牌，设置页的「QQ 机器人测试台」就是调用它。把官方机器人（如 `qq-botpy`）收到的群 @ 消息文本转给该接口，再把 `reply` 发回群即可；如果使用参考项目 `bambu-auto-notify` 的官方机器人，可在其 `on_message` 里增加一次 HTTP 调用，将 `reply` 作为被动回复发送。官方 QQ 机器人群主动推送受平台权限限制，被动回复不受影响。
@@ -324,10 +324,10 @@ http://<同步服务器地址>:8787/api/bot/onebot
 - **JSON 导出**：设置页「导出 JSON」或 `GET /api/export`，下载全部 12 个集合的业务记录（不含本地设置/令牌/路径）。
 - **备份**：`POST /api/backup`（或设置页「立即备份」）使用 `VACUUM INTO` 生成 `data/backups/rmmonitor-YYYYMMDD-HHmmss.sqlite`（同秒重名追加序号）；按 `RM_BACKUP_KEEP` 清理最旧文件。启动时若距上次备份超过 `RM_BACKUP_INTERVAL_MIN` 会补做一次；local 与 server 都启用，server 是重点。
 - **远端备份**：本地设置页「请求服务器备份」会调用同步服务器的 `POST /api/backup`，备份文件保存在服务器的 `/data/backups`（命名卷 `rm_data`）。
-- **恢复步骤**：
-  1. 停止正在使用该数据的 local/server 进程或容器。
-  2. 把要恢复的 `rmmonitor-*.sqlite` 复制为 `data/rmmonitor.sqlite`（Docker 中在卷 `rm_data` 的 `/data` 下操作），删除同目录的 `rmmonitor.sqlite-wal` / `rmmonitor.sqlite-shm`（如存在）。
-  3. 重新启动；若恢复的是 server 备份，客户端会自动识别 `serverId` 变化并全量重拉；本地客户端若发现本地脏记录较新会保留并再次推送。
+- **一键恢复与导入（推荐）**：
+  - 在设置页「备份与导出」点击任意历史快照的 **「恢复」** 按钮（`POST /api/backups/:file/restore`）：自动先校验 `PRAGMA quick_check`、再备份当前库、随后在单事务内恢复 `records`（保留当前账号/会话/本地设置）。
+  - 点击 **「导入 JSON 恢复」**（`POST /api/import`）：预览各集合条数后选择「合并导入」或「覆盖恢复」，同样先自动备份。
+- **手动恢复（容器/离线场景）**：停止进程后把 `rmmonitor-*.sqlite` 复制为 `data/rmmonitor.sqlite`，删除 `-wal`/`-shm` 后重启。
 - **建议**：定期把 `data/backups` 或导出的 JSON 复制到另一块磁盘 / NAS；`.env` 与本地 `data/` 已被 `.gitignore` 排除，不要提交到版本库。
 
 ## 安全说明
@@ -368,7 +368,7 @@ RoboMasterMonitor/
 │  │  └─ ...
 │  └─ assets/blueprints/   # 5 类内置参考原理图 + 通用图
 ├─ scripts/                # 启动脚本、前端检查、UI 审计/交互冒烟
-├─ tests/                  # node:test 自动化测试（26 个文件）
+├─ tests/                  # node:test 自动化测试（29 个文件）
 ├─ docs/                   # CONTRACT.md、API.md、QQ-BOT.md、V2-PROPOSAL.md、screenshots/
 ├─ data/                   # 运行时生成（已忽略）：SQLite、备份、日志
 ├─ Dockerfile / docker-compose.yml / .env.example
@@ -378,7 +378,7 @@ RoboMasterMonitor/
 ## 开发与测试
 
 ```bash
-# 后端 + 同步 + 打印机解析 + 机器人 + 认证 + AI API + V2 Vault/编辑器等自动化测试（零依赖，当前 271 项）
+# 后端 + 同步（HLC/字段级合并/多 Peer）+ 数据生命周期 + 打印机 + 机器人 + 认证 + AI API + V2 Vault/编辑器等自动化测试（零依赖，当前 302 项）
 node --test
 # 或
 npm test
@@ -397,7 +397,7 @@ node scripts/ui-smoke.mjs --base http://127.0.0.1:8787
 
 - 后端测试使用临时目录与临时端口，不访问真实打印机、不读取真实 `config.json`，不会发送 QQ 消息。
 - 前端是原生 ESM，没有打包步骤；修改 `web/` 后刷新浏览器即可（静态文件 `Cache-Control: no-cache`）。
-- 当前基线（2026-12-22）：`tests/` 26 个文件 271 项全通过；`check:web` 39 个 JS 模块、160 个相对导入（含路由级与大弹窗动态 `import()`）、27 个 `index.html` 资源；`test:integration` 19/19 通过；静态资源支持内存缓存、预压缩 gzip 与弱 `ETag` / `304`（含 `Vary: Accept-Encoding`）；`app.js` 静态启动图 15 个模块（428.0 KiB）。后台刷新已升级为稳定数据指纹（`stableSig`）+ 离屏原子双缓冲替换，根除无操作页面闪烁；全站已上线 5 套可切换艺术风格皮肤（`shinkawa` / `cyberpunk` / `sketch` / `impasto` / `standard`），每套均带 15 枚彩色导航图标、吉祥物、品牌/标题徽记、装饰分割条、角标与空态场景插画（共 105 枚纯内联 SVG，全部已挂载）。
+- 当前基线（2026-12-23）：`tests/` 29 个文件 **302** 项全通过；`check:web` 39 个 JS 模块、162 个相对导入（含路由级与大弹窗动态 `import()`）、27 个 `index.html` 资源；`test:integration` 19/19 通过；静态资源支持内存缓存、预压缩 gzip 与弱 `ETag` / `304`（含 `Vary: Accept-Encoding`）；`app.js` 静态启动图 15 个模块（446.7 KiB）；4 张主题主视觉压缩至 **0.40 MB**。同步层已升级为 **HLC 混合逻辑时钟 + 字段级 LWW + 数组按子项 `id` 并集合并 + `sync_conflicts` 冲突留痕 + 多 Peer 直连/中心统一协议**；`#/tasks` 与 `#/progress` 共用 SQLite 权威源，`#/display` 直连只读脱敏 `GET /api/display`。
 - 接口与数据模型细节见 [`docs/API.md`](docs/API.md) 与 [`docs/CONTRACT.md`](docs/CONTRACT.md)；QQ 机器人接入细节见 [`docs/QQ-BOT.md`](docs/QQ-BOT.md)。
 
 ## 已知限制与说明

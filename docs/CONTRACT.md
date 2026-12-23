@@ -1,4 +1,4 @@
-# RoboMaster Monitor · 工程契约
+# RoboMonitor · 工程契约
 
 > 版本：1.0.0  
 > 运行环境：Node.js 24+（`node:sqlite` 内置，零 npm 依赖），现代浏览器（Edge / Chrome）。  
@@ -33,7 +33,7 @@
 
 ```json
 {
-  "id": "team", "teamName": "RM 战情台", "season": "2027 赛季",
+  "id": "team", "teamName": "示例战队", "season": "2027 赛季",
   "operationsProgress": 58, "goal": "区域赛 · 八强",
   "motto": "把每一次迭代，变成赛场上的确定性。"
 }
@@ -281,7 +281,7 @@ server 模式除 `/api/health`、`/` 外，所有 `/api/**` 都要求 `Authoriza
 // 请求
 {"text":"/rm 打印","user":"12345","channel":"group"}
 // 响应
-{"ok":true,"intent":"printers","reply":"【RM 战情台 · 打印机】\n……"}
+{"ok":true,"intent":"printers","reply":"【RoboMonitor · 打印机】\n……"}
 ```
 
 - 支持指令：`/rm`（帮助）、`进度`、`车辆`、`财务`、`打印`、`队员`、`项目`、`赞助`、`加工`。
@@ -312,7 +312,8 @@ server 模式除 `/api/health`、`/` 外，所有 `/api/**` 都要求 `Authoriza
   "bambuDataDir": "",
   "bambuAutoImport": true,
   "bambuMqttEnabled": true,
-  "dashboardLayout": null
+  "dashboardLayout": null,
+  "syncPeers": []
 }
 ```
 
@@ -448,6 +449,7 @@ RM_BACKUP_DIR=<dataDir>/backups
 RM_BACKUP_INTERVAL_MIN=720
 RM_BACKUP_KEEP=14
 RM_SYNC_TOKEN=                  server 接口令牌
+RM_PEER_SYNC_TOKEN=             可选，local 模式局域网直连 P2P push/pull 令牌（未配置时不开放）
 RM_BOT_TOKEN=                   可选，/api/bot/query 独立令牌，未设时回退 RM_SYNC_TOKEN
 RM_AI_TOKEN=                    可选，/api/ai/* 独立令牌，未设时回退 RM_BOT_TOKEN / RM_SYNC_TOKEN
 RM_ONEBOT_API_URL=              可选

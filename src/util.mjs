@@ -213,6 +213,136 @@ export function compareLww(a, b) {
   return 0;
 }
 
+// ---------------------------------------------------------------------------
+// HLC（Hybrid Logical Clock）混合逻辑时钟：`${ts}-${counter}-${node}`
+// 格式固定：毫秒时间戳（纯数字）- 4 位以上计数器 - 节点标识；可按字典序/数值比较。
+// 非法/空值不会抛异常：parseHlc 返回 null，compareHlc 把非法/空值排在后面。
+// ---------------------------------------------------------------------------
+
+export const HLC_MAX_COUNTER = 9999;
+const HLC_TEXT_RE = /^(\d+)-(\d{4,})-([A-Za-z0-9_.:-]+)$/;
+
+function normalizeHlcNode(node) {
+  if (typeof node !== 'string') return 'local';
+  const cleaned = node.trim().replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 64);
+  return cleaned || 'local';
+}
+
+/**
+ * 归一化并格式化 HLC。counter 达到/超过上限（9999）时自动进位到 ts + 1、counter 归零。
+ * 任何空值/非法入参都不抛异常，返回合法 HLC 字符串。
+ */
+export function formatHlc({ ts, counter, node } = {}) {
+  let tsMs = Math.floor(Number(ts));
+  if (!Number.isFinite(tsMs) || tsMs < 0) tsMs = 0;
+  let c = Math.floor(Number(counter));
+  if (!Number.isFinite(c) || c < 0) c = 0;
+  if (c >= HLC_MAX_COUNTER) {
+    const carry = Math.floor(c / HLC_MAX_COUNTER);
+    tsMs += carry;
+    c %= HLC_MAX_COUNTER;
+  }
+  return `${tsMs}-${String(c).padStart(4, '0')}-${normalizeHlcNode(node)}`;
+}
+
+/**
+ * 解析 HLC 字符串；非法/空字符串/非字符串返回 null。
+ * @returns {{ ts: number, counter: number, node: string } | null}
+ */
+export function parseHlc(text) {
+  if (typeof text !== 'string') return null;
+  const raw = text.trim();
+  if (!raw || raw.length > 120) return null;
+  const m = HLC_TEXT_RE.exec(raw);
+  if (!m) return null;
+  const ts = Number(m[1]);
+  const counter = Number(m[2]);
+  if (!Number.isSafeInteger(ts) || ts < 0) return null;
+  if (!Number.isSafeInteger(counter) || counter < 0 || counter > HLC_MAX_COUNTER) return null;
+  return { ts, counter, node: m[3] };
+}
+
+function coerceHlc(value) {
+  if (typeof value === 'string') return parseHlc(value);
+  if (isPlainObject(value)) {
+    const ts = Number(value.ts);
+    const counter = Number(value.counter);
+    if (!Number.isSafeInteger(ts) || ts < 0) return null;
+    if (!Number.isSafeInteger(counter) || counter < 0 || counter > HLC_MAX_COUNTER) return null;
+    if (typeof value.node !== 'string' || !/^[A-Za-z0-9_.:-]+$/.test(value.node)) return null;
+    return { ts, counter, node: value.node };
+  }
+  return null;
+}
+
+/**
+ * 比较两个 HLC（按 ts 数值、counter 数值、node 字典序）。
+ * 返回负数/0/正数；非法或空值排在合法值之后（两者都非法返回 0）。
+ */
+export function compareHlc(a, b) {
+  const pa = coerceHlc(a);
+  const pb = coerceHlc(b);
+  if (!pa && !pb) return 0;
+  if (!pa) return 1;
+  if (!pb) return -1;
+  if (pa.ts !== pb.ts) return pa.ts < pb.ts ? -1 : 1;
+  if (pa.counter !== pb.counter) return pa.counter < pb.counter ? -1 : 1;
+  if (pa.node !== pb.node) return pa.node < pb.node ? -1 : 1;
+  return 0;
+}
+
+/**
+ * 本地 tick：即使系统时钟倒退也严格单调递增（大于 prevHlc）。
+ * 未提供/非法 nowMs 时回退当前时间；nodeId 为空时回退 'local'。
+ */
+export function tickHlc(prevHlc, nowMs, nodeId) {
+  const prev = parseHlc(prevHlc);
+  const rawNow = Number(nowMs);
+  const now = Number.isFinite(rawNow) ? Math.max(0, Math.floor(rawNow)) : Date.now();
+  const node = normalizeHlcNode(nodeId);
+  let ts;
+  let counter;
+  if (prev) {
+    if (now > prev.ts) {
+      ts = now;
+      counter = 0;
+    } else {
+      ts = prev.ts;
+      counter = prev.counter + 1;
+    }
+  } else {
+    ts = now;
+    counter = 0;
+  }
+  if (counter >= HLC_MAX_COUNTER) {
+    ts += 1;
+    counter = 0;
+  }
+  return formatHlc({ ts, counter, node });
+}
+
+/**
+ * 收到远端 HLC 后的本地推进（因果时钟）：结果严格大于 localHlc、remoteHlc 与 nowMs。
+ */
+export function receiveHlc(localHlc, remoteHlc, nowMs, nodeId) {
+  const local = parseHlc(localHlc);
+  const remote = parseHlc(remoteHlc);
+  const rawNow = Number(nowMs);
+  const now = Number.isFinite(rawNow) ? Math.max(0, Math.floor(rawNow)) : Date.now();
+  const node = normalizeHlcNode(nodeId);
+  let ts = now;
+  if (local && local.ts > ts) ts = local.ts;
+  if (remote && remote.ts > ts) ts = remote.ts;
+  let counter = 0;
+  if (local && local.ts === ts) counter = Math.max(counter, local.counter + 1);
+  if (remote && remote.ts === ts) counter = Math.max(counter, remote.counter + 1);
+  if (counter >= HLC_MAX_COUNTER) {
+    ts += 1;
+    counter = 0;
+  }
+  return formatHlc({ ts, counter, node });
+}
+
 /** 清空 secret 字段（防御性，用于对外/同步数据）。 */
 export function stripSecrets(record, extraKeys = []) {
   const blocked = new Set([

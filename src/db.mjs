@@ -15,12 +15,18 @@ import {
   AppError,
   COLLECTIONS,
   backupStamp,
+  canonicalJSON,
+  compareHlc,
+  formatHlc,
   isCollection,
   isPlainObject,
   normalizeIsoTimestamp,
   nowIso,
+  parseHlc,
   randomHex,
+  receiveHlc,
   safeJsonParse,
+  tickHlc,
   VERSION,
 } from './util.mjs';
 import { buildSeedRecords, SEED_UPDATED_AT } from './seed.mjs';
@@ -51,8 +57,93 @@ function sameIsoTimestamp(a, b) {
   return String(a ?? '') === String(b ?? '');
 }
 
+function validHlcOrEmpty(value) {
+  return parseHlc(value) ? String(value).trim() : '';
+}
+
+function normalizeFieldMeta(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof key !== 'string' || key === '' || key.length > 200) continue;
+    if (!parseHlc(value)) continue;
+    out[key] = String(value).trim();
+  }
+  return out;
+}
+
+function legacyHlcFromIso(iso, node = 'legacy') {
+  const ms = Date.parse(typeof iso === 'string' ? iso : '');
+  if (!Number.isFinite(ms)) return '';
+  return formatHlc({ ts: Math.max(0, Math.floor(ms)), counter: 0, node });
+}
+
+function sameJsonValue(a, b) {
+  return canonicalJSON(a) === canonicalJSON(b);
+}
+
+const UNSAFE_CONFLICT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function assertSafeConflictKey(key) {
+  if (!key || UNSAFE_CONFLICT_KEYS.has(key)) {
+    throw new AppError('冲突字段路径非法', 400);
+  }
+}
+
+/** 把冲突中的败方值写回记录数据（支持顶层字段、嵌套叶子路径与任意层级 id 对象数组）。 */
+function applyConflictFieldValue(data, field, value) {
+  const segments = String(field ?? '').split('.');
+  if (!segments.length || segments.some((s) => !s)) {
+    throw new AppError('冲突字段路径非法', 400);
+  }
+  for (const seg of segments) assertSafeConflictKey(seg);
+
+  let cursor = data;
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const seg = segments[i];
+    if (Array.isArray(cursor)) {
+      const idx = cursor.findIndex((item) => isPlainObject(item) && item.id === seg);
+      if (idx >= 0) {
+        cursor[idx] = isPlainObject(cursor[idx]) ? { ...cursor[idx] } : {};
+        cursor = cursor[idx];
+      } else {
+        const nextObj = { id: seg };
+        cursor.push(nextObj);
+        cursor = nextObj;
+      }
+      continue;
+    }
+    if (Array.isArray(cursor[seg])) {
+      cursor[seg] = cursor[seg].slice();
+      cursor = cursor[seg];
+      continue;
+    }
+    if (!isPlainObject(cursor[seg])) cursor[seg] = {};
+    else cursor[seg] = { ...cursor[seg] };
+    cursor = cursor[seg];
+  }
+
+  const last = segments[segments.length - 1];
+  if (Array.isArray(cursor)) {
+    const idx = cursor.findIndex((item) => isPlainObject(item) && item.id === last);
+    if (isPlainObject(value)) {
+      const next = { ...value };
+      if (typeof next.id !== 'string' || next.id === '') next.id = last;
+      if (idx >= 0) cursor[idx] = next;
+      else cursor.push(next);
+    } else if (idx >= 0) {
+      cursor[idx] = value;
+    } else {
+      cursor.push(value);
+    }
+    return;
+  }
+  cursor[last] = value;
+}
+
 function rowToRecord(row) {
   if (!row) return null;
+  const parsedMeta = safeJsonParse(row.field_meta, {});
   return {
     collection: row.collection,
     id: row.id,
@@ -61,6 +152,25 @@ function rowToRecord(row) {
     deleted: Number(row.deleted) === 1,
     dirty: Number(row.dirty) === 1,
     rev: Number(row.rev) || 0,
+    hlc: validHlcOrEmpty(row.hlc),
+    fieldMeta: isPlainObject(parsedMeta) ? normalizeFieldMeta(parsedMeta) : {},
+  };
+}
+
+function rowToConflict(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    collection: row.collection,
+    recordId: row.record_id,
+    field: row.field,
+    localVal: row.local_val,
+    remoteVal: row.remote_val,
+    localHlc: row.local_hlc || '',
+    remoteHlc: row.remote_hlc || '',
+    winner: row.winner,
+    resolved: Number(row.resolved) === 1,
+    createdAt: row.created_at,
   };
 }
 
@@ -178,6 +288,8 @@ export class Store {
           deleted INTEGER NOT NULL DEFAULT 0,
           dirty INTEGER NOT NULL DEFAULT 0,
           rev INTEGER NOT NULL DEFAULT 0,
+          hlc TEXT NOT NULL DEFAULT '',
+          field_meta TEXT NOT NULL DEFAULT '{}',
           PRIMARY KEY (collection, id)
         );
         CREATE INDEX IF NOT EXISTS idx_records_rev ON records(rev);
@@ -191,6 +303,7 @@ export class Store {
           value TEXT NOT NULL
         );
       `);
+      this.ensureSyncSchema();
       this.ensureAuthTables();
     } catch (err) {
       try {
@@ -202,48 +315,54 @@ export class Store {
     }
 
     this._stmt = {
-      getRow: this.db.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev FROM records WHERE collection = ? AND id = ?'),
-      allRows: this.db.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev FROM records ORDER BY collection ASC, id ASC'),
-      liveRows: this.db.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev FROM records WHERE deleted = 0 ORDER BY collection ASC, id ASC'),
-      dirtyRows: this.db.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev FROM records WHERE dirty = 1 ORDER BY updated_at ASC, collection ASC, id ASC'),
+      getRow: this.db.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev, hlc, field_meta FROM records WHERE collection = ? AND id = ?'),
+      allRows: this.db.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev, hlc, field_meta FROM records ORDER BY collection ASC, id ASC'),
+      liveRows: this.db.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev, hlc, field_meta FROM records WHERE deleted = 0 ORDER BY collection ASC, id ASC'),
+      dirtyRows: this.db.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev, hlc, field_meta FROM records WHERE dirty = 1 ORDER BY updated_at ASC, collection ASC, id ASC'),
       dirtyCount: this.db.prepare('SELECT COUNT(*) AS c FROM records WHERE dirty = 1'),
       countLive: this.db.prepare('SELECT COUNT(*) AS c FROM records WHERE deleted = 0'),
       maxRev: this.db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM records'),
       rowsSinceRev: this.db.prepare(
-        'SELECT collection, id, data, updated_at, deleted, dirty, rev FROM records WHERE rev > ? ORDER BY rev ASC LIMIT ?',
+        'SELECT collection, id, data, updated_at, deleted, dirty, rev, hlc, field_meta FROM records WHERE rev > ? ORDER BY rev ASC LIMIT ?',
       ),
       countAll: this.db.prepare('SELECT COUNT(*) AS c FROM records'),
       putLocal: this.db.prepare(`
-        INSERT INTO records (collection, id, data, updated_at, deleted, dirty, rev)
-        VALUES (?, ?, ?, ?, 0, ?, 0)
+        INSERT INTO records (collection, id, data, updated_at, deleted, dirty, rev, hlc, field_meta)
+        VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?)
         ON CONFLICT(collection, id) DO UPDATE SET
           data = excluded.data,
           updated_at = excluded.updated_at,
           deleted = 0,
-          dirty = excluded.dirty
+          dirty = excluded.dirty,
+          hlc = excluded.hlc,
+          field_meta = excluded.field_meta
       `),
       deleteLocal: this.db.prepare(`
-        INSERT INTO records (collection, id, data, updated_at, deleted, dirty, rev)
-        VALUES (?, ?, '{}', ?, 1, 1, 0)
+        INSERT INTO records (collection, id, data, updated_at, deleted, dirty, rev, hlc, field_meta)
+        VALUES (?, ?, '{}', ?, 1, 1, 0, ?, '{}')
         ON CONFLICT(collection, id) DO UPDATE SET
           data = '{}',
           updated_at = excluded.updated_at,
           deleted = 1,
-          dirty = 1
+          dirty = 1,
+          hlc = excluded.hlc,
+          field_meta = '{}'
       `),
       upsertSynced: this.db.prepare(`
-        INSERT INTO records (collection, id, data, updated_at, deleted, dirty, rev)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO records (collection, id, data, updated_at, deleted, dirty, rev, hlc, field_meta)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(collection, id) DO UPDATE SET
           data = excluded.data,
           updated_at = excluded.updated_at,
           deleted = excluded.deleted,
           dirty = excluded.dirty,
-          rev = excluded.rev
+          rev = excluded.rev,
+          hlc = excluded.hlc,
+          field_meta = excluded.field_meta
       `),
       cleanIfUnchanged: this.db.prepare(`
         UPDATE records
-        SET data = ?, updated_at = ?, deleted = ?, dirty = 0, rev = ?
+        SET data = ?, updated_at = ?, deleted = ?, dirty = 0, rev = ?, hlc = ?, field_meta = ?
         WHERE collection = ? AND id = ? AND updated_at = ? AND dirty = 1
       `),
       insertSeed: this.db.prepare(`
@@ -254,6 +373,23 @@ export class Store {
       setMeta: this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
       getLocalSetting: this.db.prepare('SELECT key, value FROM local_settings'),
       setLocalSetting: this.db.prepare('INSERT INTO local_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
+    };
+    this._conflictStmt = {
+      insertConflict: this.db.prepare(`
+        INSERT INTO sync_conflicts (collection, record_id, field, local_val, remote_val, local_hlc, remote_hlc, winner, resolved, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+      `),
+      getConflictById: this.db.prepare('SELECT * FROM sync_conflicts WHERE id = ?'),
+      findDuplicateConflict: this.db.prepare(`
+        SELECT * FROM sync_conflicts
+        WHERE resolved = 0 AND collection = ? AND record_id = ? AND field = ? AND local_val = ? AND remote_val = ?
+          AND local_hlc = ? AND remote_hlc = ? AND winner = ?
+        ORDER BY id ASC LIMIT 1
+      `),
+      listUnresolved: this.db.prepare('SELECT * FROM sync_conflicts WHERE resolved = 0 ORDER BY id DESC LIMIT ?'),
+      listAll: this.db.prepare('SELECT * FROM sync_conflicts ORDER BY id DESC LIMIT ?'),
+      countUnresolved: this.db.prepare('SELECT COUNT(*) AS c FROM sync_conflicts WHERE resolved = 0'),
+      markResolved: this.db.prepare('UPDATE sync_conflicts SET resolved = 1 WHERE id = ?'),
     };
     this._authStmt = {
       countUsers: this.db.prepare('SELECT COUNT(*) AS c FROM users'),
@@ -312,6 +448,35 @@ export class Store {
       );
       CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
       CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+    `);
+  }
+
+  /** 幂等升级同步相关 schema：records 增加 hlc/field_meta 列（旧库 ALTER TABLE），并建 sync_conflicts 表。 */
+  ensureSyncSchema() {
+    if (this._closed) throw new Error('数据库已关闭');
+    const columns = new Set(this.db.prepare('PRAGMA table_info(records)').all().map((row) => row.name));
+    if (!columns.has('hlc')) {
+      this.db.exec("ALTER TABLE records ADD COLUMN hlc TEXT NOT NULL DEFAULT ''");
+    }
+    if (!columns.has('field_meta')) {
+      this.db.exec("ALTER TABLE records ADD COLUMN field_meta TEXT NOT NULL DEFAULT '{}'");
+    }
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS sync_conflicts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        collection TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        field TEXT NOT NULL,
+        local_val TEXT NOT NULL,
+        remote_val TEXT NOT NULL,
+        local_hlc TEXT NOT NULL DEFAULT '',
+        remote_hlc TEXT NOT NULL DEFAULT '',
+        winner TEXT NOT NULL,
+        resolved INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sync_conflicts_resolved ON sync_conflicts(resolved, id);
+      CREATE INDEX IF NOT EXISTS idx_sync_conflicts_record ON sync_conflicts(collection, record_id);
     `);
   }
 
@@ -561,13 +726,85 @@ export class Store {
 
   // ---- 本地写入（dirty=1） ----
 
+  _currentNowMs() {
+    try {
+      const value = this.nowFn();
+      const date = value instanceof Date ? value : new Date(value);
+      const ms = date.getTime();
+      return Number.isFinite(ms) ? ms : Date.now();
+    } catch {
+      return Date.now();
+    }
+  }
+
+  /** 读取节点 HLC 与 meta['hlc_last']，为本次写入推进记录级 HLC 并维护逐字段 fieldMeta。 */
+  _computeLocalWriteMeta(existing, cleanData, { deleted = false, at, nowMs } = {}) {
+    const clientId = this.getClientId();
+    const prevMetaHlc = this.getHlc();
+    const existingHlc = existing ? validHlcOrEmpty(existing.hlc) : '';
+    let baseHlc = prevMetaHlc;
+    if (existingHlc && (!baseHlc || compareHlc(existingHlc, baseHlc) > 0)) baseHlc = existingHlc;
+    const rawAtMs = Number.isFinite(nowMs) ? nowMs : Date.parse(at);
+    const tickMs = Number.isFinite(rawAtMs) ? Math.floor(rawAtMs) : this._currentNowMs();
+    const nextHlc = tickHlc(baseHlc, tickMs, clientId);
+    if (deleted) return { hlc: nextHlc, fieldMeta: {} };
+
+    const oldLive = existing && !existing.deleted && isPlainObject(existing.data) ? existing.data : {};
+    const oldMeta = existing && !existing.deleted ? normalizeFieldMeta(existing.fieldMeta) : {};
+    const oldHlc = existing && !existing.deleted ? existingHlc || legacyHlcFromIso(existing.updatedAt) : '';
+    const fallbackOldHlc = oldHlc || formatHlc({ ts: 0, counter: 0, node: 'legacy' });
+    const data = isPlainObject(cleanData) ? cleanData : {};
+    const fieldMeta = {};
+    const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+
+    for (const key of Object.keys(data)) {
+      const value = data[key];
+      if (key === 'progress' && isPlainObject(value)) {
+        const hadOldProgress = isPlainObject(oldLive.progress);
+        const oldProgress = hadOldProgress ? oldLive.progress : {};
+        for (const leaf of Object.keys(value)) {
+          const path = `progress.${leaf}`;
+          const prevPathHlc = validHlcOrEmpty(oldMeta[path]) || validHlcOrEmpty(oldMeta.progress) || fallbackOldHlc;
+          if (hasOwn(oldProgress, leaf) && sameJsonValue(oldProgress[leaf], value[leaf])) {
+            fieldMeta[path] = prevPathHlc;
+          } else {
+            fieldMeta[path] = nextHlc;
+          }
+        }
+        if (hadOldProgress && sameJsonValue(oldProgress, value)) {
+          fieldMeta.progress = validHlcOrEmpty(oldMeta.progress) || fallbackOldHlc;
+        } else {
+          fieldMeta.progress = nextHlc;
+        }
+        continue;
+      }
+      const prevFieldHlc = validHlcOrEmpty(oldMeta[key]) || fallbackOldHlc;
+      if (hasOwn(oldLive, key) && sameJsonValue(oldLive[key], value)) {
+        fieldMeta[key] = prevFieldHlc;
+      } else {
+        fieldMeta[key] = nextHlc;
+      }
+    }
+    return { hlc: nextHlc, fieldMeta };
+  }
+
   putLocalRecord(collection, id, data, { updatedAt, dirty = true } = {}) {
     if (!isCollection(collection)) throw new AppError(`未知集合：${collection}`, 400);
     validateRecordId(id);
     if (!isPlainObject(data)) throw new AppError('记录必须是 JSON 对象', 400);
     const cleanData = { ...data, id };
     const at = updatedAt || nowIso(this.nowFn());
-    this._stmt.putLocal.run(collection, id, JSON.stringify(cleanData), at, dirty ? 1 : 0);
+    const existing = this.getRow(collection, id);
+    const atMs = Date.parse(at);
+    const { hlc, fieldMeta } = this._computeLocalWriteMeta(existing, cleanData, {
+      deleted: false,
+      at,
+      nowMs: Number.isFinite(atMs) ? atMs : undefined,
+    });
+    this.withTransaction(() => {
+      this._stmt.putLocal.run(collection, id, JSON.stringify(cleanData), at, dirty ? 1 : 0, hlc, JSON.stringify(fieldMeta));
+      this.metaSet('hlc_last', hlc);
+    });
     return this.getRow(collection, id);
   }
 
@@ -575,7 +812,17 @@ export class Store {
     if (!isCollection(collection)) throw new AppError(`未知集合：${collection}`, 400);
     validateRecordId(id);
     const at = updatedAt || nowIso(this.nowFn());
-    this._stmt.deleteLocal.run(collection, id, at);
+    const existing = this.getRow(collection, id);
+    const atMs = Date.parse(at);
+    const { hlc } = this._computeLocalWriteMeta(existing, {}, {
+      deleted: true,
+      at,
+      nowMs: Number.isFinite(atMs) ? atMs : undefined,
+    });
+    this.withTransaction(() => {
+      this._stmt.deleteLocal.run(collection, id, at, hlc);
+      this.metaSet('hlc_last', hlc);
+    });
     return this.getRow(collection, id);
   }
 
@@ -583,11 +830,13 @@ export class Store {
    * 覆盖写入一条已同步记录（客户端应用远端 / 服务端 ingest / 服务端 push 接受）。
    * data 原样写入（tombstone 存 {}），dirty/rev 由调用方决定。
    */
-  upsertSyncedRecord(collection, id, { data = {}, updatedAt, deleted = false, dirty = false, rev = 0 } = {}) {
+  upsertSyncedRecord(collection, id, { data = {}, updatedAt, deleted = false, dirty = false, rev = 0, hlc = '', fieldMeta = {} } = {}) {
     if (!isCollection(collection)) throw new AppError(`未知集合：${collection}`, 400);
     validateRecordId(id);
     const at = updatedAt || nowIso(this.nowFn());
     const normalized = deleted ? {} : { ...(isPlainObject(data) ? data : {}), id };
+    const hlcText = validHlcOrEmpty(hlc);
+    const metaObj = deleted ? {} : normalizeFieldMeta(fieldMeta);
     this._stmt.upsertSynced.run(
       collection,
       id,
@@ -596,21 +845,32 @@ export class Store {
       deleted ? 1 : 0,
       dirty ? 1 : 0,
       Number(rev) || 0,
+      hlcText,
+      JSON.stringify(metaObj),
     );
     return this.getRow(collection, id);
   }
 
   /** 仅当本地 updated_at 仍等于推送时的值（ISO 归一化后比较）时，才把被接受记录标净并同步权威 updatedAt/rev。 */
-  markCleanIfUnchanged(collection, id, expectedUpdatedAt, { data, updatedAt, deleted = false, rev = 0 }) {
+  markCleanIfUnchanged(collection, id, expectedUpdatedAt, { data, updatedAt, deleted = false, rev = 0, hlc, fieldMeta }) {
     const current = this._stmt.getRow.get(collection, String(id));
     if (!current || Number(current.dirty) !== 1) return false;
     if (!sameIsoTimestamp(current.updated_at, expectedUpdatedAt)) return false;
     const normalized = deleted ? {} : { ...(isPlainObject(data) ? data : {}), id };
+    const currentMeta = safeJsonParse(current.field_meta, {});
+    const nextHlc = hlc === undefined ? validHlcOrEmpty(current.hlc) : validHlcOrEmpty(hlc);
+    const nextMeta = deleted
+      ? {}
+      : fieldMeta === undefined
+        ? normalizeFieldMeta(currentMeta)
+        : normalizeFieldMeta(fieldMeta);
     const result = this._stmt.cleanIfUnchanged.run(
       JSON.stringify(normalized),
       updatedAt,
       deleted ? 1 : 0,
       Number(rev) || 0,
+      nextHlc,
+      JSON.stringify(nextMeta),
       collection,
       id,
       current.updated_at,
@@ -634,9 +894,142 @@ export class Store {
     });
   }
 
+  /** 同步客户端推送用：在 dirtyRecords 基础上附带记录级 HLC 与逐字段 fieldMeta（非空时）。 */
+  dirtySyncRecords() {
+    return this._stmt.dirtyRows.all().map((row) => {
+      const rec = rowToRecord(row);
+      const out = {
+        collection: rec.collection,
+        id: rec.id,
+        data: rec.deleted ? {} : rec.data,
+        updatedAt: rec.updatedAt,
+        deleted: rec.deleted,
+      };
+      if (rec.hlc) out.hlc = rec.hlc;
+      if (Object.keys(rec.fieldMeta).length > 0) out.fieldMeta = rec.fieldMeta;
+      return out;
+    });
+  }
+
   countDirty() {
     const row = this._stmt.dirtyCount.get();
     return Number(row?.c) || 0;
+  }
+
+  // ---- HLC 与时序元数据 ----
+
+  getHlc() {
+    const raw = this.metaGet('hlc_last', '');
+    return typeof raw === 'string' ? validHlcOrEmpty(raw) : '';
+  }
+
+  /** 收到远端 HLC 后推本地因果时钟（严格大于本地与远端）；返回推进后的 HLC。 */
+  advanceHlc(remoteHlc) {
+    const remote = validHlcOrEmpty(remoteHlc);
+    const current = this.getHlc();
+    if (!remote) return current;
+    const next = receiveHlc(current, remote, this._currentNowMs(), this.getClientId());
+    this.metaSet('hlc_last', next);
+    return next;
+  }
+
+  // ---- 同步冲突留痕 ----
+
+  addSyncConflict(entry) {
+    if (!isPlainObject(entry)) throw new AppError('冲突条目必须是对象', 400);
+    const collection = String(entry.collection ?? '');
+    if (!isCollection(collection)) throw new AppError('冲突条目集合无效', 400);
+    const recordId = String(entry.recordId ?? entry.record_id ?? '');
+    if (!recordId || recordId.length > MAX_ID_LEN) throw new AppError('冲突条目记录 id 无效', 400);
+    const field = String(entry.field ?? '');
+    if (!field || field.length > 200) throw new AppError('冲突条目字段无效', 400);
+    const toText = (value) => {
+      if (typeof value === 'string') return value;
+      if (value === undefined) return 'null';
+      return JSON.stringify(value);
+    };
+    const localVal = entry.localVal !== undefined ? toText(entry.localVal) : toText(entry.local_val);
+    const remoteVal = entry.remoteVal !== undefined ? toText(entry.remoteVal) : toText(entry.remote_val);
+    const localHlc = validHlcOrEmpty(entry.localHlc ?? entry.local_hlc);
+    const remoteHlc = validHlcOrEmpty(entry.remoteHlc ?? entry.remote_hlc);
+    const winnerRaw = String(entry.winner ?? '');
+    if (winnerRaw !== 'local' && winnerRaw !== 'remote') {
+      throw new AppError("冲突 winner 必须是 local 或 remote", 400);
+    }
+    const existing = this._conflictStmt.findDuplicateConflict.get(
+      collection,
+      recordId,
+      field,
+      localVal,
+      remoteVal,
+      localHlc,
+      remoteHlc,
+      winnerRaw,
+    );
+    if (existing) return rowToConflict(existing);
+    const createdAtRaw = entry.createdAt ?? entry.created_at;
+    const createdAt = typeof createdAtRaw === 'string' && createdAtRaw ? createdAtRaw : nowIso(this.nowFn());
+    const result = this._conflictStmt.insertConflict.run(
+      collection,
+      recordId,
+      field,
+      localVal,
+      remoteVal,
+      localHlc,
+      remoteHlc,
+      winnerRaw,
+      createdAt,
+    );
+    return rowToConflict(this._conflictStmt.getConflictById.get(Number(result.lastInsertRowid)));
+  }
+
+  listSyncConflicts({ includeResolved = false, limit = 100 } = {}) {
+    const rawLimit = Number(limit);
+    const safeLimit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(500, Math.floor(rawLimit)) : 100;
+    const stmt = includeResolved ? this._conflictStmt.listAll : this._conflictStmt.listUnresolved;
+    return stmt.all(safeLimit).map(rowToConflict);
+  }
+
+  countUnresolvedConflicts() {
+    return Number(this._conflictStmt.countUnresolved.get()?.c) || 0;
+  }
+
+  getSyncConflict(id) {
+    const conflictId = Number(id);
+    if (!Number.isInteger(conflictId) || conflictId <= 0) return null;
+    const row = this._conflictStmt.getConflictById.get(conflictId);
+    return row ? rowToConflict(row) : null;
+  }
+
+  resolveSyncConflict(id, { choice } = {}) {
+    const conflictId = Number(id);
+    if (!Number.isInteger(conflictId) || conflictId <= 0) throw new AppError('冲突 id 无效', 400);
+    const choiceRaw = String(choice ?? '').trim();
+    if (choiceRaw !== 'keep' && choiceRaw !== 'apply_loser' && choiceRaw !== 'dismiss') {
+      throw new AppError('choice 必须是 keep、apply_loser 或 dismiss', 400);
+    }
+    const row = this._conflictStmt.getConflictById.get(conflictId);
+    if (!row) throw new AppError('冲突不存在', 404);
+    let record = null;
+    this.withTransaction(() => {
+      if (choiceRaw === 'apply_loser') {
+        const loserText = row.winner === 'local' ? row.remote_val : row.local_val;
+        let loserValue;
+        try {
+          loserValue = JSON.parse(loserText);
+        } catch {
+          loserValue = loserText;
+        }
+        const current = this.getRow(row.collection, row.record_id);
+        if (!current || current.deleted) throw new AppError('关联记录不存在或已删除', 404);
+        const data = { ...(isPlainObject(current.data) ? current.data : {}), id: row.record_id };
+        applyConflictFieldValue(data, row.field, loserValue);
+        record = this.putLocalRecord(row.collection, row.record_id, data, { dirty: true });
+      }
+      this._conflictStmt.markResolved.run(conflictId);
+    });
+    const conflict = rowToConflict(this._conflictStmt.getConflictById.get(conflictId));
+    return { ...conflict, conflict, record: record || null };
   }
 
   // ---- 服务端 rev ----
@@ -906,7 +1299,12 @@ export class Store {
     let snapDb = null;
     try {
       snapDb = new DatabaseSync(target, { readOnly: true });
-      const rows = snapDb.prepare('SELECT collection, id, data, updated_at, deleted, dirty, rev FROM records').all();
+      const snapshotColumns = new Set(snapDb.prepare('PRAGMA table_info(records)').all().map((col) => col.name));
+      const hlcExpr = snapshotColumns.has('hlc') ? 'hlc' : "'' AS hlc";
+      const fieldMetaExpr = snapshotColumns.has('field_meta') ? 'field_meta' : "'{}' AS field_meta";
+      const rows = snapDb
+        .prepare(`SELECT collection, id, data, updated_at, deleted, dirty, rev, ${hlcExpr}, ${fieldMetaExpr} FROM records`)
+        .all();
       restoredRows = rows.map((row) => {
         const collection = String(row.collection ?? '');
         if (!isCollection(collection)) throw new Error(`未知集合：${collection}`);
@@ -916,6 +1314,7 @@ export class Store {
         }
         const parsed = typeof row.data === 'string' ? safeJsonParse(row.data, undefined) : undefined;
         if (!isPlainObject(parsed)) throw new Error(`记录 ${collection}/${id} 的 data 不是合法 JSON 对象`);
+        const parsedMeta = typeof row.field_meta === 'string' ? safeJsonParse(row.field_meta, {}) : {};
         return {
           collection,
           id,
@@ -924,6 +1323,8 @@ export class Store {
           deleted: Number(row.deleted) === 1,
           dirty: Number(row.dirty) === 1,
           rev: Number(row.rev) || 0,
+          hlc: validHlcOrEmpty(row.hlc),
+          fieldMeta: normalizeFieldMeta(parsedMeta),
         };
       });
     } catch (err) {
@@ -939,6 +1340,10 @@ export class Store {
     }
 
     const backup = this._createSafetyBackup();
+    let maxRestoredHlc = '';
+    for (const row of restoredRows) {
+      if (row.hlc && (!maxRestoredHlc || compareHlc(row.hlc, maxRestoredHlc) > 0)) maxRestoredHlc = row.hlc;
+    }
     this.withTransaction(() => {
       this.db.exec('DELETE FROM records');
       for (const row of restoredRows) {
@@ -948,9 +1353,15 @@ export class Store {
           deleted: row.deleted,
           dirty: row.dirty,
           rev: row.rev,
+          hlc: row.hlc,
+          fieldMeta: row.fieldMeta,
         });
       }
     });
+    if (maxRestoredHlc) {
+      const current = this.getHlc();
+      if (!current || compareHlc(maxRestoredHlc, current) > 0) this.metaSet('hlc_last', maxRestoredHlc);
+    }
     return { ok: true, file: fileName, restored: restoredRows.length, backup };
   }
 

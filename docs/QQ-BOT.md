@@ -1,6 +1,6 @@
 # QQ 机器人接入指南
 
-RM 战情台内置了**纯文本查询接口**和 **OneBot 11 webhook 适配**。它不负责 QQ 登录本身：你需要一个已经能收发群消息的 QQ 机器人（官方机器人 SDK、NapCat、Lagrange、LLOneBot 等），把消息转给战情台，再把战情台返回的 `reply` 发回 QQ。
+RoboMonitor 内置了**纯文本查询接口**和 **OneBot 11 webhook 适配**。它不负责 QQ 登录本身：你需要一个已经能收发群消息的 QQ 机器人（官方机器人 SDK、NapCat、Lagrange、LLOneBot 等），把消息转给 RoboMonitor，再把 RoboMonitor 返回的 `reply` 发回 QQ。
 
 > 查询读取的是**同步服务器 / 本地数据库中的最新业务数据**，不依赖前端页面是否打开。建议把机器人接到 Docker 同步服务（server 模式）的地址上，这样多台电脑同步的数据都能被查询到。
 
@@ -43,7 +43,7 @@ Authorization: Bearer <令牌>        # local 模式不需要；server 模式需
 响应：
 
 ```json
-{ "ok": true, "intent": "printers", "reply": "【RM 战情台 · 打印机】\n……" }
+{ "ok": true, "intent": "printers", "reply": "【RoboMonitor · 打印机】\n……" }
 ```
 
 - `text`：用户消息原文（可包含 `/rm` 前缀）；空字符串返回帮助。
@@ -74,7 +74,7 @@ def query_rm_monitor(text: str) -> str | None:
             payload = json.loads(resp.read().decode("utf-8"))
         return payload.get("reply") if payload.get("ok") else None
     except Exception as exc:
-        print(f"RM 战情台查询失败: {exc}", flush=True)
+        print(f"RoboMonitor 查询失败: {exc}", flush=True)
         return None
 ```
 
@@ -137,7 +137,7 @@ http://<同步服务器 IP 或域名>:8787/api/bot/onebot
 战情台会回复一条纯文本群消息，内容形如：
 
 ```text
-【RM 战情台 · 打印机】
+【RoboMonitor · 打印机】
 设备：共 4 台，在线 4 台，打印中 0 台
 · P1S zqc：未知（在线）
 · X1C-二号机：已完成（在线）

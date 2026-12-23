@@ -35,6 +35,7 @@ import {
 import {
   BackupScheduler,
   SyncClient,
+  hasConfiguredSyncTargets,
   ingestPrinters,
   requestRemoteBackup,
   serverPull,
@@ -105,6 +106,17 @@ function isFile(filePath) {
   } catch {
     return false;
   }
+}
+
+/** 对非 admin 用户脱敏本地设置：沿用 auth 脱敏，并清空 syncPeers[].token。 */
+function redactLocalSettingsForUser(settings, user) {
+  if (!(user && !isAdmin(user))) return settings;
+  const sanitized = sanitizeLocalSettings(settings);
+  if (!isPlainObject(sanitized) || !Array.isArray(sanitized.syncPeers)) return sanitized;
+  return {
+    ...sanitized,
+    syncPeers: sanitized.syncPeers.map((peer) => (isPlainObject(peer) ? { ...peer, token: '' } : peer)),
+  };
 }
 
 function normalizeLaunchStatus(raw) {
@@ -336,6 +348,7 @@ export function createMonitorServer(options = {}) {
   if (options.backupIntervalMin !== undefined) config.backupIntervalMin = Number(options.backupIntervalMin);
   if (options.backupKeep !== undefined) config.backupKeep = Math.max(1, Number(options.backupKeep) || 1);
   if (options.syncToken !== undefined) config.syncToken = String(options.syncToken || '').trim();
+  if (options.peerSyncToken !== undefined) config.peerSyncToken = String(options.peerSyncToken || '').trim();
   if (options.botToken !== undefined) config.botToken = String(options.botToken || '').trim();
   if (options.onebotApiUrl !== undefined) config.onebotApiUrl = String(options.onebotApiUrl || '').trim().replace(/\/+$/, '');
   if (options.onebotToken !== undefined) config.onebotToken = String(options.onebotToken || '').trim();
@@ -346,6 +359,10 @@ export function createMonitorServer(options = {}) {
     if (options.onebotWebhookToken === undefined) config.onebotWebhookToken = config.botToken || config.syncToken;
   }
   const mode = config.mode;
+  const peerSyncToken = String(
+    config.peerSyncToken ?? config.rawEnv?.RM_PEER_SYNC_TOKEN ?? env?.RM_PEER_SYNC_TOKEN ?? '',
+  ).trim();
+  config.peerSyncToken = peerSyncToken;
   const logger = options.logger || createLogger({ level: config.logLevel });
   const now = typeof options.now === 'function' ? options.now : () => new Date();
   const runtimeEnv = env;
@@ -435,7 +452,7 @@ export function createMonitorServer(options = {}) {
   // ---- 路由处理 ----
   async function handleHealth() {
     const settings = mode === 'local' ? getSettings() : null;
-    const syncConfigured = mode === 'local' ? Boolean(String(settings?.syncServerUrl || '').trim()) : Boolean(config.syncToken);
+    const syncConfigured = mode === 'local' ? hasConfiguredSyncTargets(settings || {}) : Boolean(config.syncToken);
     return {
       body: {
         ok: true,
@@ -486,7 +503,7 @@ export function createMonitorServer(options = {}) {
   async function handleBootstrap({ user } = {}) {
     const rawSettings = getSettings();
     // 认证启用后：非 admin 用户看到的本地设置令牌类字段置空（保持键存在）；admin / 未启用认证保持原值。
-    const settings = user && !isAdmin(user) ? sanitizeLocalSettings(rawSettings) : rawSettings;
+    const settings = redactLocalSettingsForUser(rawSettings, user);
     const collections = store.getCollections();
     // 保证 12 个白名单集合都存在（store 已保证，这里再做一次防御）。
     for (const name of COLLECTIONS) {
@@ -544,7 +561,7 @@ export function createMonitorServer(options = {}) {
 
   async function handleGetLocalSettings({ user } = {}) {
     const raw = getSettings();
-    const settings = user && !isAdmin(user) ? sanitizeLocalSettings(raw) : raw;
+    const settings = redactLocalSettingsForUser(raw, user);
     return { body: { ok: true, ...settings, settings, localSettings: settings } };
   }
 
@@ -554,7 +571,7 @@ export function createMonitorServer(options = {}) {
     const settings = settingsService.update(body);
     const changed = (key) => canonicalJSON(before[key]) !== canonicalJSON(settings[key]);
     const bambuChanged = ['bambuDataDir', 'bambuAutoImport', 'bambuMqttEnabled'].some(changed);
-    const syncChanged = ['syncServerUrl', 'syncToken', 'syncIntervalSec', 'autoSync'].some(changed);
+    const syncChanged = ['syncServerUrl', 'syncToken', 'syncPeers', 'syncIntervalSec', 'autoSync'].some(changed);
     const launchChanged = ['solidworksPath', 'bambuStudioPath', 'forumUrl'].some(changed);
     if (bambuChanged) {
       try {
@@ -736,10 +753,40 @@ export function createMonitorServer(options = {}) {
       body: {
         ok: true,
         status,
+        peers: status.peers,
+        conflictCount: status.conflictCount,
         lastBackupAt: store.getBackupLastAt(),
         backups: store.latestBackups(10),
       },
     };
+  }
+
+  async function handleSyncConflicts({ query } = {}) {
+    const get = (name) => (typeof query?.get === 'function' ? query.get(name) : query?.[name] ?? null);
+    const includeRaw = String(get('includeResolved') ?? '').toLowerCase();
+    const includeResolved = includeRaw === 'true' || includeRaw === '1';
+    const rawLimit = Number(get('limit'));
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(500, Math.floor(rawLimit)) : 100;
+    const items = store.listSyncConflicts({ includeResolved, limit });
+    return { body: { ok: true, items, unresolvedCount: store.countUnresolvedConflicts() } };
+  }
+
+  async function handleResolveSyncConflict({ params, body, user, authEnabled }) {
+    if (!isPlainObject(body)) throw new AppError('请求体必须是 JSON 对象', 400);
+    const choice = body.choice;
+    if (choice !== 'keep' && choice !== 'apply_loser' && choice !== 'dismiss') {
+      throw new AppError('choice 必须是 keep、apply_loser 或 dismiss', 400);
+    }
+    if (choice === 'apply_loser' && authEnabled && user && user.role !== 'admin') {
+      const existing = store.getSyncConflict(params.id);
+      if (existing && existing.collection === 'settings') {
+        throw new AppError('没有权限执行此操作', 403);
+      }
+    }
+    const resolved = store.resolveSyncConflict(params.id, { choice });
+    const out = { ok: true, conflict: resolved.conflict };
+    if (resolved.record) out.record = resolved.record;
+    return { body: out };
   }
 
   async function handleSyncNow() {
@@ -1197,10 +1244,14 @@ export function createMonitorServer(options = {}) {
     { method: 'POST', path: '/api/data/clear-seed', modes: ['local'], access: 'admin', handler: handleClearSeedData },
     { method: 'POST', path: '/api/import', modes: ['local'], access: 'admin', handler: handleImport },
     { method: 'GET', path: '/api/sync/status', modes: ['local'], access: 'user', handler: handleSyncStatus },
+    { method: 'GET', path: '/api/sync/conflicts', modes: ['local'], access: 'user', handler: handleSyncConflicts },
+    { method: 'POST', path: '/api/sync/conflicts/:id/resolve', modes: ['local'], access: 'lead', handler: handleResolveSyncConflict },
     { method: 'POST', path: '/api/sync/now', modes: ['local'], access: 'admin', handler: handleSyncNow },
     { method: 'POST', path: '/api/sync/backup', modes: ['local'], access: 'admin', handler: handleSyncBackup },
     { method: 'POST', path: '/api/sync/push', modes: ['server'], access: 'public', handler: handleSyncPush },
     { method: 'GET', path: '/api/sync/pull', modes: ['server'], access: 'public', handler: handleSyncPull },
+    { method: 'POST', path: '/api/sync/push', modes: ['local'], access: 'public', localPeer: true, handler: handleSyncPush },
+    { method: 'GET', path: '/api/sync/pull', modes: ['local'], access: 'public', localPeer: true, handler: handleSyncPull },
     { method: 'GET', path: '/', modes: ['server'], access: 'public', handler: handleServerRoot },
     { method: 'POST', path: '/api/bot/query', modes: ['local', 'server'], access: { local: 'user', server: 'public' }, handler: handleBotQuery },
     { method: 'POST', path: '/api/bot/onebot', modes: ['local', 'server'], access: { local: 'user', server: 'public' }, handler: handleOneBot },
@@ -1334,8 +1385,16 @@ export function createMonitorServer(options = {}) {
     let method = String(req.method || 'GET').toUpperCase();
     let pathname = '/';
     try {
+      const parsedPath = parseRequestPath(req.url);
+      pathname = parsedPath.pathname;
+      const { segments, url } = parsedPath;
+      const isLocalPeerEndpoint =
+        mode === 'local' &&
+        peerSyncToken !== '' &&
+        (pathname === '/api/sync/push' || pathname === '/api/sync/pull');
       // local 模式防 DNS rebinding / 跨站请求：校验 Host（全部请求）与 Origin（状态变更请求）。
-      if (mode === 'local') {
+      // 仅当显式配置 RM_PEER_SYNC_TOKEN 时，对等同步端点跳过浏览器 Host/Origin 校验（仍严格校验 Bearer 令牌）。
+      if (mode === 'local' && !isLocalPeerEndpoint) {
         const expectedPort = boundPort || (Number(config.port) > 0 ? Number(config.port) : null);
         if (!isAllowedLocalHost(req.headers.host, expectedPort)) {
           sendJson(res, 403, { ok: false, error: '拒绝访问：Host 头缺失或不是本机地址（仅允许 127.0.0.1、localhost、[::1]）' });
@@ -1346,9 +1405,6 @@ export function createMonitorServer(options = {}) {
           return;
         }
       }
-      const parsedPath = parseRequestPath(req.url);
-      pathname = parsedPath.pathname;
-      const { segments, url } = parsedPath;
       const isApi = pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`);
       // 用户会话接口（/api/auth/* 与 /api/me/*）：server 模式不走机器令牌，由路由层的用户会话校验处理。
       const isSessionApiPath =
@@ -1369,12 +1425,21 @@ export function createMonitorServer(options = {}) {
         }
       }
 
+      // 可选局域网直连对等模式：local 模式仅在显式配置 RM_PEER_SYNC_TOKEN 时开放 /api/sync/push|pull，
+      // 严格要求 Authorization: Bearer <RM_PEER_SYNC_TOKEN>（跳过用户会话要求）。
+      if (isLocalPeerEndpoint) {
+        if (!authorize(req, peerSyncToken)) {
+          sendJson(res, 401, { ok: false, error: '未授权：缺少或无效的对等同步令牌' }, { 'WWW-Authenticate': 'Bearer' });
+          return;
+        }
+      }
+
       // 用户会话解析：系统无用户时认证不启用（保持原有全部行为）。
       const authEnabled = isApi ? authService.hasUsers() : false;
       const currentUser = authEnabled && isApi ? authService.authenticateRequest(req) : null;
 
       // local 模式认证启用后：除公开接口（health / 登录相关 / AI）与静态资源外，/api 一律要求有效用户会话。
-      if (mode === 'local' && authEnabled && isApi && !isLocalPublicApiPath(pathname) && !currentUser) {
+      if (mode === 'local' && authEnabled && isApi && !isLocalPublicApiPath(pathname) && !isLocalPeerEndpoint && !currentUser) {
         sendJson(res, 401, { ok: false, error: '未登录或会话已过期' });
         return;
       }
@@ -1384,6 +1449,7 @@ export function createMonitorServer(options = {}) {
       const allowedMethods = new Set();
       for (const route of routes) {
         if (!route.modes.includes(mode)) continue;
+        if (route.localPeer && !isLocalPeerEndpoint) continue;
         const params = matchPath(route.path, segments);
         if (!params) continue;
         if (route.method === method) {
@@ -1551,6 +1617,7 @@ export function createMonitorServer(options = {}) {
         const settings = getSettings();
         const resolvedBambu = resolveBambuDataDir(settings, { repoRoot: config.repoRoot, existsSync });
         logger.info(`Bambu 数据目录：${resolvedBambu.dataDir}｜同步服务器：${settings.syncServerUrl ? '已配置' : '未配置'}`);
+        logger.info(`同步 Peer：${Array.isArray(settings.syncPeers) ? settings.syncPeers.length : 0} 个｜局域网对等同步令牌（RM_PEER_SYNC_TOKEN）：${peerSyncToken ? '已配置' : '未配置'}`);
         logger.info(`同步令牌：${settings.syncToken ? '已配置' : '未配置'}｜QQ 机器人：查询接口已启用${config.onebotApiUrl ? '（OneBot 已配置）' : '（OneBot 未配置）'}`);
       } else {
         logger.info(`同步令牌：${config.syncToken ? '已配置' : '未配置'}`);

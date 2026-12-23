@@ -1,4 +1,4 @@
-# RoboMaster Monitor · 后端 API 文档
+# RoboMonitor · 后端 API 文档
 
 > 对应契约：[docs/CONTRACT.md](./CONTRACT.md)（版本 1.0.0）。  
 > 运行环境：Node.js 24+，ESM，零 npm 依赖，内置 `node:sqlite`。
@@ -256,7 +256,7 @@ server 模式特殊令牌（独立配置时**不**接受同步令牌）：
 // 请求
 {"text":"/rm 打印","user":"12345","channel":"group"}
 // 响应
-{"ok":true,"intent":"printers","reply":"【RM 战情台 · 打印机】\n……"}
+{"ok":true,"intent":"printers","reply":"【RoboMonitor · 打印机】\n……"}
 ```
 
 - 意图：`printers` `finance` `vehicles` `members` `projects` `sponsors` `manufacturers` `progress` `help`；空文本/未识别为 `help`。优先级：打印/打印机 → 财务/预算/报销/流水 → 车辆 → 队员/成员 → 项目/额外 → 赞助 → 加工 → 进度/总览/状态/概览 → 帮助。
@@ -310,7 +310,7 @@ OneBot 11 `message` 事件上报。群聊仅当 @ 机器人自身（`self_id`）
 // 请求（question 必填，1–2000 字符；也可用 text / prompt 别名；include 可选）
 {"question": "分析队伍进度与预算风险", "include": ["attention", "procurement"]}
 // 响应
-{"ok":true,"apiVersion":"1.0","generatedAt":"…","dataRev":"…","agent":"","question":"…","intent":"progress","reply":"【RM 战情台 · 进度总览】…","data":{"team":{},"tasks":{},"budget":{},"vehicles":[],"attention":{}}}
+{"ok":true,"apiVersion":"1.0","generatedAt":"…","dataRev":"…","agent":"","question":"…","intent":"progress","reply":"【RoboMonitor · 进度总览】…","data":{"team":{},"tasks":{},"budget":{},"vehicles":[],"attention":{}}}
 ```
 
 - `intent` 与 `reply` 复用 QQ 机器人 `buildReply` 的意图识别（`printers` / `finance` / `vehicles` / `members` / `projects` / `sponsors` / `manufacturers` / `progress` / `help`）。
@@ -340,6 +340,24 @@ OneBot 11 `message` 事件上报。群聊仅当 @ 机器人自身（`self_id`）
 - 重复提交同一 `baseUpdatedAt` 会因版本变化返回 `409`（表示已应用或已过期），客户端应重新 `GET /api/ai/snapshot` 再重试。
 
 推荐多 Agent 用法：`GET /api/ai/manifest` → `GET /api/ai/snapshot?compact=1`（本地缓存 `ETag`，后续用 `If-None-Match` 轮询）→ `POST /api/ai/query` 取针对性数据 → 结论/待办通过 `POST /api/ai/apply` 写入 `tasks` 或 `projects`（避免并发覆盖 `settings.team` 整条记录）。
+
+### 6.2 数据初始化、导入恢复与大屏只读接口（v1.1 新增）
+
+| 方法 | 路径 | 模式 / 权限 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/api/display` | local 公开免登录 / server 机器令牌 | 返回当前活跃赛季的**只读脱敏**大屏数据 `{ok, team, vehicles, tasks, members, printers, updatedAt}`，不含金额/预算/报销/赞助/加工/电话/学号/令牌等敏感字段 |
+| `POST` | `/api/data/clear-seed` | local · admin | `{mode?: 'seed' \| 'all', confirm?: 'CLEAR_ALL', team?: {teamName?, season?, goal?, endDate?}}`；先强制 `VACUUM INTO` 自动备份再执行软删除（保留 `users`/`sessions`/`local_settings`） |
+| `POST` | `/api/import` | local · admin | 兼容 `GET /api/export` 输出、`{collections, mode}`、`{data:{collections}, mode}` 或直接 `{vehicles:[…]}`；严格白名单校验、先自动备份、单事务 `merge` / `replace` |
+| `POST` | `/api/backups/:file/restore` | local · admin | `{confirm: 'RESTORE'}`；校验文件名防穿越 → 只读 `PRAGMA quick_check` → 先自动备份当前库 → 单事务恢复 `records`（保留当前 `users`/`sessions`/`local_settings`） |
+
+### 6.3 HLC 字段级同步、冲突记录与多 Peer 接口（v1.1 新增）
+
+- `POST /api/sync/push` 与 `GET /api/sync/pull` 现可选携带 `hlc`（`${tsMs}-${counter}-${nodeId}`）与 `fieldMeta`（逐字段 HLC 映射）；无 `hlc` 的老客户端请求继续走原有 `compareLww`，100% 向后兼容。
+- 合并策略：双方带 HLC 时按顶层字段与 `progress.*` 叶子字段逐字段 LWW 合并，对象数组（`standardParts`/`machinedParts`/`checklist`/`statusLog`/`modules`/`seasons`）按子项 `id` 并集合并；并发同字段冲突保留胜者并写入 `sync_conflicts`。
+- `local` 模式配置 `RM_PEER_SYNC_TOKEN` 后，亦开放局域网直连 `POST /api/sync/push` 与 `GET /api/sync/pull`（严格要求 `Authorization: Bearer <RM_PEER_SYNC_TOKEN>`，未配置时不开放）。
+- `GET /api/sync/conflicts`（local 已登录可见）：返回 `{ok, items, unresolvedCount}`。
+- `POST /api/sync/conflicts/:id/resolve`（local · admin/lead）：`{choice: 'keep' \| 'apply_loser' \| 'dismiss'}`，`apply_loser` 会把败方值写回对应记录字段并标 `dirty=1`、推进新 HLC。
+- `GET /api/sync/status` 新增 `peers[]`（多 Peer 最近状态）与 `conflictCount`（未解决冲突数）；`localSettings` 新增 `syncPeers: [{id, name, url, token, enabled}]`（非 admin 自动脱敏清空 `token`）。
 
 ## 7. 静态文件（仅 local）
 

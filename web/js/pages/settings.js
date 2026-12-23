@@ -4,7 +4,8 @@
  * 本地设置（localSettings）只保存在这台电脑，不进入同步集合与 /api/export。
  * 队伍信息（settings/team）是业务记录，通过 forms.openRecordForm 编辑并参与同步。
  *
- * 写作用域：仅本文件与 web/css/pages/settings.css。
+ * 写作用域：本文件与 web/css/pages/settings.css；顶栏同步胶囊冲突徽标位于 web/js/app.js。
+ * 多节点同步（localSettings.syncPeers）与同步冲突记录（/api/sync/conflicts）均在「数据同步」分区。
  */
 
 import { api } from '../api.js';
@@ -71,6 +72,9 @@ const SYNC_BADGE_TONE = {
   idle: 'neutral', running: 'accent', error: 'danger', ok: 'success', pending: 'warning',
 };
 
+const MAX_SYNC_PEERS = 16;
+const CONFLICT_ACTION_LABELS = { keep: '保留胜方', apply_loser: '采用败方', dismiss: '忽略' };
+
 const NODE_SERVER_CMD = 'RM_SYNC_TOKEN=<你的同步令牌> node src/server.mjs --mode=server';
 const DOCKER_CMD = 'cp .env.example .env && docker compose up -d --build';
 const COMPOSE_SNIPPET = [
@@ -124,10 +128,18 @@ const ui = {
   saved: {},                 // key -> { message, tone, at } inline save status
   dashboardBusy: false,
   recoveryBusy: false,
+  peersBusy: false,          // 正在保存多节点同步配置
+  peerDraft: null,           // { base, baseSig, items } 多节点同步草稿；null = 跟随已保存设置
+  conflicts: null,           // null = 尚未读取同步冲突记录
+  conflictsTotal: 0,         // 服务端未解决冲突计数（可能大于当前列表条数）
+  conflictsError: '',
+  conflictsLoading: false,
+  conflictBusyId: 0,         // 正在处理的冲突 id；0 = 空闲
 };
 let liveRoot = null;
 let liveCtx = null;
 let backupsSeq = 0;
+let conflictsSeq = 0;
 
 /* --------------------------------------------------------------------------
    Small helpers
@@ -281,6 +293,324 @@ function syncStateOf(sync, configured) {
   };
 }
 
+/* --------------------------------------------------------------------------
+   Multi-peer sync (localSettings.syncPeers) helpers
+   -------------------------------------------------------------------------- */
+
+function dataOperateAllowed(ctx = liveCtx) {
+  const user = currentUserOf(ctx);
+  return !user || user.role === 'admin' || user.role === 'lead';
+}
+
+function savedPeersOf(ctx) {
+  const raw = ctx?.localSettings?.syncPeers;
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const id = String(item.id ?? '').trim();
+    if (!id) continue;
+    out.push({
+      id,
+      name: String(item.name ?? ''),
+      url: String(item.url ?? ''),
+      token: String(item.token ?? ''),
+      enabled: item.enabled !== false,
+    });
+  }
+  return out;
+}
+
+function clonePeerList(list) {
+  return (Array.isArray(list) ? list : []).map((peer) => ({
+    id: String(peer?.id ?? ''),
+    name: String(peer?.name ?? ''),
+    url: String(peer?.url ?? ''),
+    token: String(peer?.token ?? ''),
+    enabled: peer?.enabled !== false,
+  }));
+}
+
+function peerSignature(list) {
+  return (Array.isArray(list) ? list : [])
+    .map((peer) => [peer.id, peer.name, peer.url, peer.token, peer.enabled ? '1' : '0'].join('\u0001'))
+    .join('\u0002');
+}
+
+function peersDirty(draft = ui.peerDraft) {
+  if (!draft) return false;
+  return peerSignature(draft.items) !== draft.baseSig;
+}
+
+function peerDraftOf(ctx) {
+  const saved = savedPeersOf(ctx);
+  const savedSig = peerSignature(saved);
+  if (!ui.peerDraft) {
+    ui.peerDraft = { base: saved, baseSig: savedSig, items: clonePeerList(saved) };
+  } else if (!peersDirty(ui.peerDraft) && ui.peerDraft.baseSig !== savedSig) {
+    // 本机设置被其他入口更新且当前没有未保存编辑时，跟随最新保存值。
+    ui.peerDraft = { base: saved, baseSig: savedSig, items: clonePeerList(saved) };
+  }
+  return ui.peerDraft;
+}
+
+function peerStatusMeta(peer, statusPeer, saved) {
+  if (peer.enabled === false) return { tone: 'neutral', label: '已停用', detail: null };
+  if (!saved) return { tone: 'neutral', label: '待保存', detail: null };
+  if (!statusPeer) return { tone: 'warning', label: '待同步', detail: null };
+  const lastError = String(statusPeer.lastError || '').trim();
+  if (lastError || statusPeer.lastOk === false) {
+    return { tone: 'danger', label: '同步异常', detail: lastError ? { error: lastError } : null };
+  }
+  if (statusPeer.lastSyncAt) {
+    return {
+      tone: 'success',
+      label: '已同步',
+      detail: {
+        lastSyncAt: statusPeer.lastSyncAt,
+        pushed: Math.max(0, Math.round(num(statusPeer.pushed))),
+        pulled: Math.max(0, Math.round(num(statusPeer.pulled))),
+      },
+    };
+  }
+  return { tone: 'warning', label: '待同步', detail: null };
+}
+
+function peerRowHTML(peer, index, statusMap, savedIds, readOnly) {
+  const disabledAttr = readOnly ? ' disabled' : '';
+  const statusPeer = statusMap.get(peer.id) || null;
+  const status = peerStatusMeta(peer, statusPeer, savedIds.has(peer.id));
+  const nameId = `set-peer-name-${index}`;
+  const urlId = `set-peer-url-${index}`;
+  const tokenId = `set-peer-token-${index}`;
+  const hasToken = String(peer.token ?? '').trim() !== '';
+  const tokenValue = readOnly ? '' : String(peer.token ?? '');
+  const tokenHint = readOnly
+    ? '已由服务端隐藏 · 仅管理员可见'
+    : (hasToken ? '已保存 · 仅本机可见 · 清空即移除' : '可选 · 对应对方的 RM_PEER_SYNC_TOKEN');
+  const tokenPlaceholder = readOnly ? '令牌已隐藏' : '可选：对方电脑配置的 RM_PEER_SYNC_TOKEN';
+  let detail = '';
+  if (status.detail?.error) {
+    const errText = status.detail.error;
+    detail = `<div class="set-peer-meta is-error" title="${escapeHTML(errText)}">${icon('alert', 12)}<span>${escapeHTML(errText.length > 160 ? `${errText.slice(0, 160)}…` : errText)}</span></div>`;
+  } else if (status.detail?.lastSyncAt) {
+    const at = status.detail.lastSyncAt;
+    const rel = relativeTime(at);
+    detail = `<div class="set-peer-meta">${icon('clock', 12)}<span>最近同步 ${escapeHTML(fmtDateTime(at, { year: true }))}${rel ? ` · ${escapeHTML(rel)}` : ''} · 推送 ${status.detail.pushed} / 拉取 ${status.detail.pulled}</span></div>`;
+  } else if (statusPeer && statusPeer.lastSyncAt) {
+    detail = `<div class="set-peer-meta">${icon('clock', 12)}<span>最近同步 ${escapeHTML(fmtDateTime(statusPeer.lastSyncAt, { year: true }))}</span></div>`;
+  } else if (savedIds.has(peer.id)) {
+    detail = `<div class="set-peer-meta">${icon('info', 12)}<span>保存后同步定时器会按新节点列表重启并尝试首次同步。</span></div>`;
+  }
+  return `<div class="set-peer-row" data-peer-row="${index}" data-peer-id="${escapeHTML(peer.id)}">
+    <div class="set-peer-top">
+      <span class="set-peer-ico">${icon('server', 16)}</span>
+      <input class="input set-peer-name-input" id="${nameId}" type="text" maxlength="100" data-peer-field="name" value="${escapeHTML(peer.name)}" placeholder="节点名称（例如：实验室主机 / 队长的笔记本）" aria-label="节点名称"${disabledAttr} autocomplete="off" spellcheck="false">
+      <div class="set-peer-side">
+        <span class="badge ${status.tone} sm set-peer-badge">${escapeHTML(status.label)}</span>
+        <label class="set-peer-toggle" title="启用或停用该同步节点">
+          <span class="set-toggle-inline-state" data-switch-state data-on="已启用" data-off="已停用">${peer.enabled ? '已启用' : '已停用'}</span>
+          <span class="switch"><input type="checkbox" data-peer-field="enabled"${peer.enabled ? ' checked' : ''}${disabledAttr} aria-label="启用该同步节点"><span class="switch-track"></span></span>
+        </label>
+        ${readOnly ? '' : `<button type="button" class="icon-btn set-peer-remove" data-peer-remove="${index}" title="移除该节点（保存后生效）" aria-label="移除节点 ${index + 1}">${icon('trash', 15)}</button>`}
+      </div>
+    </div>
+    <div class="set-peer-grid">
+      <div class="field" data-field="peerUrl">
+        <label class="field-label" for="${urlId}"><span>局域网 / Hub 地址</span><span class="hint">http(s) URL</span></label>
+        <div class="set-input-lead">${icon('link', 15)}<input class="input mono" id="${urlId}" type="url" data-peer-field="url" value="${escapeHTML(peer.url)}" placeholder="http://192.168.1.20:8787"${disabledAttr} spellcheck="false" autocomplete="off" inputmode="url"></div>
+        <div class="field-error">请输入以 http:// 或 https:// 开头的完整地址。</div>
+      </div>
+      <div class="field" data-field="peerToken">
+        <label class="field-label" for="${tokenId}"><span>访问令牌</span><span class="hint">${escapeHTML(tokenHint)}</span></label>
+        <input class="input mono" id="${tokenId}" type="password" data-peer-field="token" value="${escapeHTML(tokenValue)}" placeholder="${escapeHTML(tokenPlaceholder)}"${disabledAttr} autocomplete="new-password" spellcheck="false">
+        <div class="field-error">令牌不能超过 4096 个字符。</div>
+      </div>
+    </div>
+    ${detail}
+  </div>`;
+}
+
+function peersBodyHTML(ctx) {
+  const draft = peerDraftOf(ctx);
+  const readOnly = !dataAdminAllowed(ctx);
+  const statusPeers = Array.isArray(ctx.status?.sync?.peers) ? ctx.status.sync.peers : [];
+  const statusMap = new Map(statusPeers.filter((p) => p && p.id).map((p) => [String(p.id), p]));
+  const savedIds = new Set(savedPeersOf(ctx).map((p) => p.id));
+  if (!draft.items.length) {
+    return `<div class="set-peer-empty">${icon('server', 18)}<div><strong>还没有额外同步节点</strong><span>${readOnly ? '管理员可在此接入中心 Hub 或局域网直连的另一台设备。' : '点击下方“添加节点”，填入另一台运行 RoboMonitor 的电脑地址即可直连同步；上方单中心服务器配置依然生效。'}</span></div></div>`;
+  }
+  return `<div class="set-peer-list" role="list">${draft.items.map((peer, index) => peerRowHTML(peer, index, statusMap, savedIds, readOnly)).join('')}</div>`;
+}
+
+function peersCardHTML(ctx) {
+  const draft = peerDraftOf(ctx);
+  const readOnly = !dataAdminAllowed(ctx);
+  const total = draft.items.length;
+  const enabledCount = draft.items.filter((p) => p.enabled !== false).length;
+  const dirty = peersDirty(draft);
+  const atMax = total >= MAX_SYNC_PEERS;
+  const headBadge = readOnly
+    ? `<span class="badge neutral">${icon('lock', 11)}只读 · 仅管理员可编辑</span>`
+    : `<span class="badge ${enabledCount ? 'success' : 'neutral'}">${total} 个节点${enabledCount ? ` · ${enabledCount} 已启用` : ''}</span>`;
+  return `<form class="card pad set-form set-peers-card" data-form="peers" data-peers-card novalidate autocomplete="off">
+    <div class="card-head">
+      <div>
+        <div class="card-title">${icon('gitBranch', 16)}多节点同步（中心 Hub / 局域网直连 Peer）</div>
+        <div class="card-sub">除上方单中心服务器外，还可逐个接入多台运行 server 模式或直连对方的电脑；保存后同步定时器按新节点列表立即重启。</div>
+      </div>
+      <div class="set-head-actions">${headBadge}</div>
+    </div>
+    <div class="notice set-peer-note">${icon('info', 15)}<div>每台设备均跑同一套 <code>push/pull</code> 协议；无中心时，对方电脑配置 <code>RM_PEER_SYNC_TOKEN</code> 后填入其局域网地址即可直连同步。</div></div>
+    <div class="set-peers-body" data-peers-body>${peersBodyHTML(ctx)}</div>
+    <div class="set-form-foot">
+      <div class="row wrap">
+        <div class="set-dirty" data-peer-dirty${dirty ? '' : ' hidden'}>${icon('edit', 13)}有未保存的修改</div>
+        ${saveStatusHTML('peers')}
+      </div>
+      <div class="set-form-actions">
+        <button type="button" class="btn ghost" data-peer-discard${dirty && !readOnly ? '' : ' hidden'}>放弃修改</button>
+        ${readOnly ? '' : `<button type="button" class="btn subtle" data-peer-add${atMax ? ' disabled' : ''} title="${atMax ? `最多配置 ${MAX_SYNC_PEERS} 个同步节点` : '添加一个中心 Hub 或局域网直连节点'}">${icon('plus', 14)}添加节点</button>`}
+        ${readOnly ? '' : `<button type="submit" class="btn primary" data-peer-save>${icon('save', 15)}保存节点配置</button>`}
+      </div>
+    </div>
+    <div class="set-form-hint">${icon('lock', 12)}<span>节点列表保存在本机 <code>localSettings.syncPeers</code>，不进入同步集合与导出 JSON；访问令牌仅本机可见，非管理员读取时由服务端清空。</span></div>
+  </form>`;
+}
+
+/* --------------------------------------------------------------------------
+   Sync conflicts (GET /api/sync/conflicts) helpers
+   -------------------------------------------------------------------------- */
+
+function conflictsCountMeta() {
+  if (ui.conflicts === null) {
+    if (ui.conflictsError) return { tone: 'danger', text: '读取失败' };
+    return { tone: 'neutral', text: '读取中…' };
+  }
+  const total = ui.conflicts === null ? 0 : Math.max(ui.conflictsTotal, ui.conflicts.length);
+  return total > 0 ? { tone: 'warning', text: `${total} 条待处理` } : { tone: 'success', text: '无冲突' };
+}
+
+function conflictValueText(raw) {
+  const text = String(raw ?? '');
+  if (text === '') return '（空）';
+  try {
+    const parsed = JSON.parse(text);
+    if (typeof parsed === 'string') return parsed === '' ? '（空字符串）' : parsed;
+    if (parsed === null) return 'null';
+    return JSON.stringify(parsed);
+  } catch (_) {
+    return text;
+  }
+}
+
+function shortText(text, max = 160) {
+  const raw = String(text ?? '');
+  return raw.length > max ? `${raw.slice(0, max)}…` : raw;
+}
+
+function conflictTimeText(createdAt) {
+  if (!createdAt) return '时间未知';
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) return String(createdAt);
+  return `${fmtDateTime(createdAt, { year: true })} · ${relativeTime(createdAt)}`;
+}
+
+function conflictValHTML(label, valueText, isWinner) {
+  const short = shortText(valueText);
+  return `<div class="set-conflict-val${isWinner ? ' is-win' : ''}">
+    <div class="set-conflict-val-head">
+      <span class="set-conflict-val-label">${escapeHTML(label)}</span>
+      ${isWinner
+    ? `<span class="badge success sm">${icon('check', 10)}胜方</span>`
+    : '<span class="badge neutral sm">败方</span>'}
+    </div>
+    <code class="mono" title="${escapeHTML(valueText)}">${escapeHTML(short)}</code>
+  </div>`;
+}
+
+function conflictRowHTML(item, allowed) {
+  const id = String(item?.id ?? '');
+  const collection = String(item?.collection ?? '');
+  const recordId = String(item?.recordId ?? '');
+  const field = String(item?.field ?? '');
+  const winner = item?.winner === 'remote' ? 'remote' : 'local';
+  const winnerLabel = winner === 'local' ? '本地胜出 · local' : '远端胜出 · remote';
+  const winnerTone = winner === 'local' ? 'accent' : 'violet';
+  const localText = conflictValueText(item?.localVal);
+  const remoteText = conflictValueText(item?.remoteVal);
+  const busy = id !== '' && String(ui.conflictBusyId) === id;
+  const disabledAttr = !allowed || busy ? ' disabled' : '';
+  const collectionLabel = COLLECTION_LABELS[collection] || collection || '未知集合';
+  const timeText = conflictTimeText(item?.createdAt);
+  const recordTitle = `${collection} / ${recordId}`;
+  return `<div class="set-conflict-row" role="listitem" data-conflict-row="${escapeHTML(id)}">
+    <div class="set-conflict-head">
+      <span class="badge accent sm">${escapeHTML(collectionLabel)}</span>
+      <span class="set-conflict-rec" title="${escapeHTML(recordTitle)}"><span class="dim">记录</span><code class="mono">${escapeHTML(recordId)}</code></span>
+      <span class="set-conflict-field"><span class="dim">字段</span><code class="mono">${escapeHTML(field)}</code></span>
+      <span class="badge ${winnerTone} sm">${escapeHTML(winnerLabel)}</span>
+      <span class="set-conflict-time" title="${escapeHTML(timeText)}">${icon('clock', 12)}${escapeHTML(timeText)}</span>
+    </div>
+    <div class="set-conflict-values">
+      ${conflictValHTML('本地值', localText, winner === 'local')}
+      ${conflictValHTML('远端值', remoteText, winner === 'remote')}
+    </div>
+    <div class="set-conflict-actions">
+      <button type="button" class="btn primary sm" data-conflict-action="keep" data-conflict-id="${escapeHTML(id)}"${disabledAttr} title="${allowed ? '保留胜方取值，仅将冲突标记为已解决' : '仅管理员 / 组负责人可处理'}">${icon(busy ? 'refresh' : 'check', 12, busy ? 'set-spin' : '')}保留胜方</button>
+      <button type="button" class="btn subtle sm" data-conflict-action="apply_loser" data-conflict-id="${escapeHTML(id)}"${disabledAttr} title="${allowed ? '用败方取值覆盖该字段，记录会进入同步队列' : '仅管理员 / 组负责人可处理'}">${icon('rotate', 12)}采用败方</button>
+      <button type="button" class="btn ghost sm" data-conflict-action="dismiss" data-conflict-id="${escapeHTML(id)}"${disabledAttr} title="${allowed ? '忽略该冲突且不修改数据' : '仅管理员 / 组负责人可处理'}">${icon('close', 12)}忽略</button>
+      ${allowed ? '' : '<span class="set-conflict-note">仅管理员 / 组负责人可处理</span>'}
+    </div>
+  </div>`;
+}
+
+function conflictsBodyHTML(ctx = liveCtx) {
+  const list = ui.conflicts;
+  const error = ui.conflictsError;
+  const allowed = dataOperateAllowed(ctx);
+  if (list === null) {
+    if (error) {
+      return `<div class="set-backup-error" role="alert">${icon('alert', 17)}<div><strong>冲突记录加载失败</strong><div class="set-error-msg">${escapeHTML(error)}</div></div><button type="button" class="btn subtle sm" data-conflicts-refresh>${icon('refresh', 13)}重试</button></div>`;
+    }
+    return `<div class="set-backup-loading-note">${icon('refresh', 13, 'set-spin')}<span>正在读取同步冲突记录…</span></div>`;
+  }
+  const errorNotice = error
+    ? `<div class="notice danger set-backup-inline-error">${icon('alert', 15)}<div>刷新冲突记录失败：${escapeHTML(error)} <button type="button" class="link-btn" data-conflicts-refresh>重试</button></div></div>`
+    : '';
+  if (!list.length) {
+    return `${errorNotice}<div class="set-conflict-empty">${emptyHTML({ iconName: 'checkCircle', title: '暂无并发冲突 · HLC 字段级合并运行中', text: '多端同时修改同一字段时会在此留下记录；当前没有需要处理的冲突。' })}</div>`;
+  }
+  const shown = list.length;
+  const total = Math.max(ui.conflictsTotal, shown);
+  return `${errorNotice}<div class="set-conflict-list" role="list">${list.map((item) => conflictRowHTML(item, allowed)).join('')}</div>
+    <div class="set-backup-count">共 <strong>${total}</strong> 条未解决${total > shown ? ` · 仅展示最近 ${shown} 条` : ''} · 数据来自 <code>GET /api/sync/conflicts</code>${ui.conflictsLoading ? ' · 正在刷新…' : ''}</div>`;
+}
+
+function conflictsCardHTML(ctx) {
+  const meta = conflictsCountMeta();
+  return `<div class="card pad set-conflicts-card" data-conflicts-card>
+    <div class="card-head">
+      <div>
+        <div class="card-title">${icon('gitBranch', 16)}同步冲突记录</div>
+        <div class="card-sub">并发编辑同一字段时按 HLC 字段级合并：保留双方取值并等待确认；处理后回落记录并刷新界面。</div>
+      </div>
+      <div class="set-head-actions">
+        <span class="badge ${meta.tone} sm" data-conflicts-count>${escapeHTML(meta.text)}</span>
+        <button type="button" class="btn subtle sm" data-conflicts-refresh title="重新读取冲突记录">${icon('refresh', 13)}刷新</button>
+      </div>
+    </div>
+    <div class="set-conflicts-body" data-conflicts-body>${conflictsBodyHTML(ctx)}</div>
+    <div class="set-form-hint">${icon('shield', 12)}<span>“保留胜方”只归档冲突；“采用败方”会把败方取值写回记录并进入同步队列；“忽略”仅标记已解决，不修改数据。</span></div>
+  </div>`;
+}
+
+function hasSyncTarget(settings, sync = null) {
+  if (sync?.configured) return true;
+  if (String(settings?.syncServerUrl || '').trim()) return true;
+  return Array.isArray(settings?.syncPeers) && settings.syncPeers.some((p) => p && p.enabled && String(p.url || '').trim());
+}
+
 function navDots(ctx) {
   const status = ctx.status || {};
   const settings = ctx.localSettings || {};
@@ -289,7 +619,7 @@ function navDots(ctx) {
   const printers = status.printers || {};
   const bot = status.bot || {};
   const dots = {};
-  const configured = Boolean(String(settings.syncServerUrl || '').trim());
+  const configured = hasSyncTarget(settings, sync);
   if (configured) {
     dots.sync = sync.lastError ? 'error' : sync.running ? 'accent' : (sync.lastSyncAt ? 'ok' : 'warn');
   }
@@ -338,7 +668,7 @@ function overviewHTML(ctx) {
   const sync = status.sync || {};
   const backups = status.backups || {};
   const latest = Array.isArray(backups.latest) ? backups.latest[0] : null;
-  const configured = Boolean(String(settings.syncServerUrl || '').trim());
+  const configured = hasSyncTarget(settings, sync);
   const state = syncStateOf(sync, configured);
   const syncTone = SYNC_BADGE_TONE[state.tone] || 'neutral';
   const mode = ctx.state?.mode || 'local';
@@ -513,7 +843,7 @@ function themeSectionHTML(ctx) {
 
 function syncFormHTML(ctx) {
   const settings = ctx.localSettings || {};
-  const configured = Boolean(String(settings.syncServerUrl || '').trim());
+  const configured = hasSyncTarget(settings, ctx.status?.sync);
   const savedUrl = String(settings.syncServerUrl ?? '');
   const savedToken = String(settings.syncToken ?? '');
   const rawInterval = Number(settings.syncIntervalSec);
@@ -672,7 +1002,7 @@ function quickstartHTML(ctx, configured) {
 function syncSectionHTML(ctx) {
   const settings = ctx.localSettings || {};
   const sync = ctx.status?.sync || {};
-  const configured = Boolean(String(settings.syncServerUrl || '').trim());
+  const configured = hasSyncTarget(settings, sync);
   const state = syncStateOf(sync, configured);
   const autoSync = settings.autoSync !== false;
   return `<section class="set-sec" id="set-sync" data-set-section="set-sync">
@@ -681,6 +1011,8 @@ function syncSectionHTML(ctx) {
       ${syncFormHTML(ctx)}
       ${syncStatusHTML(ctx, state, configured, autoSync)}
     </div>
+    ${peersCardHTML(ctx)}
+    ${conflictsCardHTML(ctx)}
     ${quickstartHTML(ctx, configured)}
   </section>`;
 }
@@ -1634,6 +1966,98 @@ function updateBackupsBody() {
   if (el) el.innerHTML = backupsBodyHTML();
 }
 
+function refreshPeersDirtyUI(root = liveRoot) {
+  if (!root || !root.isConnected) return;
+  const dirty = peersDirty();
+  root.querySelectorAll('[data-peer-dirty]').forEach((el) => { el.hidden = !dirty; });
+  root.querySelectorAll('[data-peer-discard]').forEach((el) => { el.hidden = !dirty; });
+}
+
+function rerenderPeersCard(ctx, focusSelector = '') {
+  const root = liveRoot;
+  if (!root || !root.isConnected) return;
+  const current = root.querySelector('[data-peers-card]');
+  if (!current) return;
+  const temp = document.createElement('div');
+  temp.innerHTML = peersCardHTML(ctx);
+  const next = temp.firstElementChild;
+  if (!next) return;
+  current.replaceWith(next);
+  applySettingsSearch(root, ui.search);
+  refreshPeersDirtyUI(root);
+  if (focusSelector) {
+    try { next.querySelector(focusSelector)?.focus(); } catch (_) { /* ignore */ }
+  }
+}
+
+function handlePeerFieldEdit(el, root = liveRoot) {
+  const row = el.closest('[data-peer-row]');
+  const index = Number(row?.dataset?.peerRow);
+  const field = String(el.dataset.peerField || '');
+  const draft = ui.peerDraft || (liveCtx ? peerDraftOf(liveCtx) : null);
+  if (!draft || !Number.isInteger(index) || !draft.items[index]) return;
+  if (field === 'enabled') {
+    draft.items[index].enabled = Boolean(el.checked);
+    syncSwitchUI(el);
+  } else if (field === 'name' || field === 'url' || field === 'token') {
+    draft.items[index][field] = String(el.value ?? '');
+    const wrap = el.closest('.field');
+    if (wrap) wrap.classList.remove('invalid');
+    el.removeAttribute('aria-invalid');
+  } else {
+    return;
+  }
+  refreshPeersDirtyUI(root);
+}
+
+function updateConflictsBody() {
+  const root = liveRoot;
+  if (!root || !root.isConnected) return;
+  const body = root.querySelector('[data-conflicts-body]');
+  if (body) body.innerHTML = conflictsBodyHTML(liveCtx || undefined);
+  const meta = conflictsCountMeta();
+  const countEl = root.querySelector('[data-conflicts-count]');
+  if (countEl) {
+    countEl.className = `badge ${meta.tone} sm`;
+    countEl.textContent = meta.text;
+  }
+}
+
+async function refreshConflicts({ silent = false } = {}) {
+  const seq = ++conflictsSeq;
+  if (!silent && ui.conflicts === null) ui.conflictsError = '';
+  ui.conflictsLoading = true;
+  updateConflictsBody();
+  try {
+    const res = await api.get('/api/sync/conflicts');
+    if (seq !== conflictsSeq) return;
+    ui.conflicts = Array.isArray(res?.items) ? res.items : [];
+    const rawTotal = Number(res?.unresolvedCount);
+    ui.conflictsTotal = Number.isFinite(rawTotal) && rawTotal >= 0
+      ? Math.round(rawTotal)
+      : ui.conflicts.length;
+    ui.conflictsError = '';
+  } catch (error) {
+    if (seq !== conflictsSeq) return;
+    ui.conflictsError = error?.message || '冲突记录加载失败';
+  } finally {
+    if (seq === conflictsSeq) {
+      ui.conflictsLoading = false;
+      updateConflictsBody();
+    }
+  }
+}
+
+function ensureConflicts(ctx) {
+  if (ui.conflictsLoading) return;
+  if (ui.conflicts === null) {
+    void refreshConflicts();
+    return;
+  }
+  const count = Math.max(0, Math.round(num(ctx?.status?.sync?.conflictCount)));
+  if (ui.conflictsTotal !== count) void refreshConflicts({ silent: true });
+}
+
 async function refreshBackups({ silent = false } = {}) {
   const seq = ++backupsSeq;
   if (!silent) {
@@ -1670,7 +2094,7 @@ function updateBaseURLs(root, ctx) {
 
 function syncSwitchUI(el) {
   if (!el || el.type !== 'checkbox') return;
-  const scope = el.closest('.field, .set-toggle-card');
+  const scope = el.closest('.field, .set-toggle-card, .set-peer-toggle');
   if (!scope) return;
   const stateEl = scope.querySelector('[data-switch-state]');
   if (stateEl) {
@@ -2070,6 +2494,164 @@ async function handleSyncNow(btn, ctx) {
       toast(error?.message || '同步失败，请检查服务器地址、令牌与网络', 'error');
     }
   });
+}
+
+function addPeerDraft(ctx) {
+  if (!dataAdminAllowed(ctx)) {
+    toast('仅管理员可编辑同步节点', 'warning');
+    return;
+  }
+  const draft = peerDraftOf(ctx);
+  if (draft.items.length >= MAX_SYNC_PEERS) {
+    toast(`最多配置 ${MAX_SYNC_PEERS} 个同步节点`, 'warning');
+    return;
+  }
+  draft.items.push({ id: uid('peer'), name: '', url: '', token: '', enabled: true });
+  rerenderPeersCard(ctx, `[data-peer-row="${draft.items.length - 1}"] [data-peer-field="name"]`);
+}
+
+function removePeerDraft(ctx, rawIndex) {
+  if (!dataAdminAllowed(ctx)) {
+    toast('仅管理员可编辑同步节点', 'warning');
+    return;
+  }
+  const index = Number(rawIndex);
+  const draft = peerDraftOf(ctx);
+  if (!Number.isInteger(index) || index < 0 || index >= draft.items.length) return;
+  draft.items.splice(index, 1);
+  rerenderPeersCard(ctx);
+}
+
+function discardPeerDraft(ctx) {
+  if (!dataAdminAllowed(ctx)) return;
+  ui.peerDraft = null;
+  rerenderPeersCard(ctx);
+  toast('已放弃未保存的节点修改', 'info');
+}
+
+async function submitPeersForm(ctx) {
+  if (!dataAdminAllowed(ctx)) {
+    toast('仅管理员可编辑同步节点', 'warning');
+    return;
+  }
+  if (ui.peersBusy) return;
+  const draft = peerDraftOf(ctx);
+  const root = liveRoot;
+  const payload = [];
+  let firstInvalid = null;
+  draft.items.forEach((item, index) => {
+    const row = root?.querySelector(`[data-peer-row="${index}"]`);
+    const nameEl = row?.querySelector('[data-peer-field="name"]') || null;
+    const urlEl = row?.querySelector('[data-peer-field="url"]') || null;
+    const tokenEl = row?.querySelector('[data-peer-field="token"]') || null;
+    [nameEl, urlEl, tokenEl].forEach((el) => { if (el) clearFieldError(el); });
+    const name = String(item.name ?? '').trim();
+    const url = String(item.url ?? '').trim().replace(/\/+$/, '');
+    const token = String(item.token ?? '').trim();
+    let host = '';
+    if (url) {
+      try { host = new URL(url).hostname || ''; } catch (_) { host = ''; }
+    }
+    if (name.length > 100 && nameEl) {
+      markFieldError(nameEl, '节点名称最多 100 个字符。');
+      firstInvalid = firstInvalid || nameEl;
+    }
+    if (!url) {
+      if (urlEl) markFieldError(urlEl, '请填写该节点的局域网地址，例如 http://192.168.1.20:8787；不需要该节点可点击右侧移除。');
+      firstInvalid = firstInvalid || urlEl;
+    } else if (url.length > 2048) {
+      if (urlEl) markFieldError(urlEl, '地址过长（最多 2048 个字符）。');
+      firstInvalid = firstInvalid || urlEl;
+    } else if (!isHttpUrl(url)) {
+      if (urlEl) markFieldError(urlEl, '请输入以 http:// 或 https:// 开头的完整地址。');
+      firstInvalid = firstInvalid || urlEl;
+    }
+    if (token.length > 4096 && tokenEl) {
+      markFieldError(tokenEl, '令牌过长（最多 4096 个字符），请检查是否粘贴了多余内容。');
+      firstInvalid = firstInvalid || tokenEl;
+    }
+    const id = String(item.id || '').trim() || uid('peer');
+    payload.push({
+      id,
+      name: (name || host || id).slice(0, 100),
+      url,
+      token,
+      enabled: item.enabled !== false,
+    });
+  });
+  if (firstInvalid) {
+    focusProblem(firstInvalid);
+    return;
+  }
+  ui.peersBusy = true;
+  const saveBtn = root?.querySelector('[data-peer-save]') || null;
+  const original = saveBtn ? saveBtn.innerHTML : '';
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.classList.add('is-loading');
+    saveBtn.innerHTML = `${icon('refresh', 15, 'set-spin')}保存中…`;
+  }
+  try {
+    await updateLocalSettings({ syncPeers: payload });
+  } catch (error) {
+    ui.peersBusy = false;
+    markSaved('peers', '节点配置保存失败', 'danger');
+    toast(error?.message || '多节点同步配置保存失败，请稍后再试', 'error');
+    if (saveBtn?.isConnected) {
+      saveBtn.disabled = false;
+      saveBtn.classList.remove('is-loading');
+      saveBtn.innerHTML = original;
+    }
+    return;
+  }
+  ui.peersBusy = false;
+  ui.peerDraft = null;
+  markSaved('peers', '多节点同步配置已保存');
+  const enabledCount = payload.filter((peer) => peer.enabled).length;
+  if (!payload.length) toast('已清空多节点同步配置', 'success');
+  else toast(`已保存 ${payload.length} 个同步节点（${enabledCount} 个启用），同步定时器已按新配置重启`, 'success');
+  try {
+    await ctx.refresh('sync-peers');
+  } catch (_) {
+    /* 刷新失败不覆盖已保存状态；下次刷新会展示最新配置 */
+  }
+}
+
+async function resolveConflict(btn, ctx) {
+  const id = String(btn?.dataset?.conflictId || '').trim();
+  const choice = String(btn?.dataset?.conflictAction || '').trim();
+  if (!id || !Object.prototype.hasOwnProperty.call(CONFLICT_ACTION_LABELS, choice)) return;
+  if (!dataOperateAllowed(ctx)) {
+    toast('仅管理员 / 组负责人可处理同步冲突', 'warning');
+    return;
+  }
+  if (ui.conflictBusyId) return;
+  ui.conflictBusyId = id;
+  updateConflictsBody();
+  let res;
+  try {
+    res = await api.post(`/api/sync/conflicts/${encodeURIComponent(id)}/resolve`, { choice });
+  } catch (error) {
+    ui.conflictBusyId = 0;
+    updateConflictsBody();
+    toast(error?.message || '处理同步冲突失败，请稍后再试', 'error');
+    return;
+  }
+  ui.conflictBusyId = 0;
+  ui.conflicts = (ui.conflicts || []).filter((item) => String(item?.id) !== id);
+  ui.conflictsTotal = Math.max(0, ui.conflictsTotal - 1);
+  updateConflictsBody();
+  const record = res?.record;
+  const tail = choice === 'apply_loser'
+    ? (record ? ' · 记录已更新并进入同步队列' : '')
+    : ' · 未修改数据';
+  toast(`已${CONFLICT_ACTION_LABELS[choice]}${tail}`, 'success');
+  await refreshConflicts({ silent: true });
+  try {
+    await ctx.refresh('sync-conflict');
+  } catch (_) {
+    /* 刷新失败不覆盖已处理结果 */
+  }
 }
 
 async function handleRemoteBackup(btn) {
@@ -2785,6 +3367,7 @@ function bindPage(root, ctx) {
     event.preventDefault();
     const name = form.dataset.form;
     if (name === 'sync') void submitSyncForm(form, ctx);
+    else if (name === 'peers') void submitPeersForm(ctx);
     else if (name === 'launch') void submitLaunchForm(form, ctx);
     else if (name === 'bambu') void submitBambuForm(form, ctx);
     else if (name === 'bot') void runBotQuery();
@@ -2917,6 +3500,21 @@ function bindPage(root, ctx) {
     const syncBtn = hit('[data-sync-now]');
     if (syncBtn) { event.preventDefault(); void handleSyncNow(syncBtn, ctx); return; }
 
+    const peerAddBtn = hit('[data-peer-add]');
+    if (peerAddBtn) { event.preventDefault(); addPeerDraft(ctx); return; }
+
+    const peerRemoveBtn = hit('[data-peer-remove]');
+    if (peerRemoveBtn) { event.preventDefault(); removePeerDraft(ctx, peerRemoveBtn.dataset.peerRemove); return; }
+
+    const peerDiscardBtn = hit('[data-peer-discard]');
+    if (peerDiscardBtn) { event.preventDefault(); discardPeerDraft(ctx); return; }
+
+    const conflictsRefreshBtn = hit('[data-conflicts-refresh]');
+    if (conflictsRefreshBtn) { event.preventDefault(); void refreshConflicts({ silent: ui.conflicts !== null }); return; }
+
+    const conflictActionBtn = hit('[data-conflict-action]');
+    if (conflictActionBtn) { event.preventDefault(); void resolveConflict(conflictActionBtn, ctx); return; }
+
     const remoteBackupBtn = hit('[data-sync-backup]');
     if (remoteBackupBtn) { event.preventDefault(); void handleRemoteBackup(remoteBackupBtn); return; }
 
@@ -2948,6 +3546,11 @@ function bindPage(root, ctx) {
     if (el.id === 'set-section-search') {
       ui.search = el.value;
       applySettingsSearch(root, ui.search);
+      return;
+    }
+    const peerFieldEl = el.closest('[data-peer-field]');
+    if (peerFieldEl) {
+      handlePeerFieldEdit(peerFieldEl, root);
       return;
     }
     if (el.matches('[data-draft]')) {
@@ -3047,6 +3650,9 @@ export async function render(root, ctx) {
 
   // 备份列表：先展示缓存（如有），再后台拉取最新；不阻塞首屏。
   void refreshBackups({ silent: ui.backups !== null });
+
+  // 同步冲突记录：随页面渲染按需读取或与服务端未解决计数对齐；不阻塞首屏。
+  void ensureConflicts(ctx);
 
   return () => {
     if (liveRoot === root) liveRoot = null;

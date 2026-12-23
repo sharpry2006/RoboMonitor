@@ -68,3 +68,11 @@
 - **质量把关**：完成全量 15 路由/5 皮肤/认证/API 实测（@测试鱼）、代码优雅度/安全/发布卫生审计（@调研鱼）、一次性修复与精简（@代码鱼）、独立最终边界复查（@思考的哈基米）及主控 3 处收尾修复。
 - **关键隐私与体验决定**：全新本地库默认免登录进入主界面（可选从顶栏 `⋯` 启用登录保护）；背景图片（dataURL）严格仅存浏览器本地、绝不上传 `/api/me/prefs`；彻底移除硬编码本机路径；`RM_AI_TOKEN` 接入 `docker-compose.yml`；105 枚纯内联 SVG 视觉资产全部真实挂载。
 - **开源发布决定**：保留 `.vibeboss-memory/` 在仓库中，新增 MIT `LICENSE`（`package.json` 同步 `"license": "MIT"`），配置 `origin = https://github.com/sharpry2006/RoboMonitor.git`，提交并推送 `main` 与标签 `v1.0.0`。
+
+## 2026-12-23 · 统一品牌 RoboMonitor 与三批实用化 + Local-First 同步升级
+- **品牌统一策略**：全部用户可见品牌与对外文案统一为 `RoboMonitor`；保留向后兼容技术标识（`data/rmmonitor.sqlite`、`rmmonitor-*.sqlite`、`RM_*`、`rm_session`、`rm.*`/`rm-*`、`rm-sync`/`rm_data`、`service: 'robo-master-monitor'` + 新增 `brand: 'RoboMonitor'`、`/rm` 指令）。
+- **同期方案决策（反对区块链/1/2 投票）**：面向 5–30 人弱网/离线战队采用 Local-First + HLC 混合逻辑时钟 + 字段级 LWW + 数组按子项 `id` 合并 + `sync_conflicts` 冲突留痕 + 多 Peer `push/pull` 统一协议（支持中心 Hub 与可选 `RM_PEER_SYNC_TOKEN` 局域网直连）。
+- **三批落地**：
+  - Batch 1（`3dfc8da`）：品牌统一、压缩主题图（2.33→0.40 MB）、总览 15→7 卡/侧栏 6→4 组、`clear-seed`/`import`/`backups/:file/restore` API 与 UI。
+  - Batch 2（`bcb9a54`）：SQLite 单源 `#/tasks` + 脱敏免登录 `GET /api/display` + 跨页一键闭环（报销 `vehicleId`/防双计/发起报销/赞助同步/转待办）+ 倒计时/本周焦点/12 项出赛检录清单。
+  - Batch 3 + 复查修复：HLC/字段级合并/冲突留痕/多 Peer API & 设置 UI；修复原型污染、嵌套 `id` 数组写回、多 Peer 失败保留脏记录、`lead` 越权改 `settings`、前端纯 `syncPeers` 模式识别与同节点顺序编辑误报冲突；全量 `302/302`、`19/19`、`check-web 39/162/27`。

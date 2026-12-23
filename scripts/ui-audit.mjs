@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 轻量 UI 审计（零依赖，通过 Chrome DevTools Protocol）：
- *  - 打开本地 RM 战情台的指定路由
+ *  - 打开本地 RoboMonitor 的指定路由
  *  - 收集控制台错误、未捕获异常、CSP/资源加载错误
  *  - 可切换主题并截图
  *

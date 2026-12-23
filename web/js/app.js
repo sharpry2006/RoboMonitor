@@ -308,12 +308,20 @@ function updateLaunchChrome() {
   });
 }
 
+function isSyncConfigured() {
+  const settings = state.localSettings || {};
+  const sync = state.status?.sync || {};
+  if (sync.configured) return true;
+  if (String(settings.syncServerUrl || '').trim()) return true;
+  return Array.isArray(settings.syncPeers) && settings.syncPeers.some((p) => p && p.enabled && String(p.url || '').trim());
+}
+
 function updateSyncChrome() {
   const pill = document.getElementById('sync-pill');
   if (!pill) return;
-  const settings = state.localSettings || {};
   const sync = state.status?.sync || {};
-  const configured = Boolean(settings.syncServerUrl);
+  const configured = isSyncConfigured();
+  const conflictCount = Math.max(0, Math.round(Number(sync.conflictCount) || 0));
   let text = '本地模式';
   let cls = '';
   let iconName = 'database';
@@ -342,9 +350,11 @@ function updateSyncChrome() {
       title = '已配置同步服务器，等待第一次同步';
     }
   }
-  pill.className = `sync-pill ${cls}`;
-  pill.innerHTML = `${icon(iconName, 15)}<span class="sync-text">${escapeHTML(text)}</span>`;
-  pill.title = title;
+  pill.className = `sync-pill${cls ? ` ${cls}` : ''}${conflictCount > 0 ? ' has-conflict' : ''}`;
+  pill.innerHTML = `${icon(iconName, 15)}<span class="sync-text">${escapeHTML(text)}</span>${conflictCount > 0 ? `<span class="sync-conflict">· ${conflictCount} 冲突</span>` : ''}`;
+  pill.title = conflictCount > 0
+    ? `${title} · ${conflictCount} 条同步冲突待处理，点击前往设置处理`
+    : title;
 
   const statusTitle = document.getElementById('sidebar-status-title');
   const statusSub = document.getElementById('sidebar-status-sub');
@@ -778,7 +788,12 @@ function bindShell() {
     }
   });
   document.getElementById('sync-pill')?.addEventListener('click', async () => {
-    if (!state.localSettings?.syncServerUrl) {
+    const conflictCount = Math.max(0, Math.round(Number(state.status?.sync?.conflictCount) || 0));
+    if (conflictCount > 0) {
+      navigate('settings', { section: 'set-sync' });
+      return;
+    }
+    if (!isSyncConfigured()) {
       navigate('settings');
       return;
     }
@@ -948,12 +963,12 @@ function commandItems() {
     },
     {
       id: 'act:theme', isAction: true, group: '快捷操作', title: '切换深色 / 浅色主题',
-      sub: '即时切换 Magpie WinUI 双主题', aliases: 'theme dark light 外观',
+      sub: '即时切换深色 / 浅色外观', aliases: 'theme dark light 外观',
       icon: 'sun', action: () => document.getElementById('theme-btn')?.click(),
     },
     {
       id: 'act:sync', isAction: true, group: '快捷操作', title: '立即同步数据',
-      sub: state.localSettings?.syncServerUrl ? '立即向同步服务器推送与拉取' : '前往同步设置',
+      sub: isSyncConfigured() ? '立即向已配置的同步节点推送与拉取' : '前往同步设置',
       aliases: 'sync push pull',
       icon: 'sync', action: () => document.getElementById('sync-pill')?.click(),
     },
